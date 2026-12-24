@@ -95,6 +95,7 @@ interface CrazyGamesSDKGlobal {
     loadingStop?: () => void;
     gameplayStart?: () => void;
     gameplayStop?: () => void;
+    happytime?: () => void;
   };
   ad?: {
     requestAd?: (
@@ -127,6 +128,8 @@ export interface PlatformAdapter {
   readonly isPlatformMuted: boolean;
   registerAdHooks(onAdStart: () => void, onAdEnd: () => void): void;
   registerMuteHook(onMuteChange: (muted: boolean) => void): void;
+  registerCloudDataHook(onCloudLoad: (data: SaveData) => void): void;
+  celebrate(): void;
   loadingFinished(): void;
   gameplayStart(): void;
   gameplayStop(): void;
@@ -265,11 +268,14 @@ function sanitizeSaveData(raw: unknown): SaveData {
 class MultiPortalAdapter implements PlatformAdapter {
   private isGameplayActive = false;
   private hasSignaledLoaded = false;
+  private crazySdkReady = false;
   private adPlaying = false;
   private platformMuted = false;
   private onAdStartHook: (() => void) | null = null;
   private onAdEndHook: (() => void) | null = null;
   private onMuteHook: ((muted: boolean) => void) | null = null;
+  private onCloudDataHook: ((data: SaveData) => void) | null = null;
+  private pendingCloudData: SaveData | null = null;
 
   constructor() {
     this.detectInitialQueryMute();
@@ -326,7 +332,11 @@ class MultiPortalAdapter implements PlatformAdapter {
       if (w.CrazyGames?.SDK?.init) {
         void w.CrazyGames.SDK.init()
           .then(() => {
+            this.crazySdkReady = true;
             w.CrazyGames?.SDK?.game?.loadingStart?.();
+            if (this.hasSignaledLoaded) {
+              w.CrazyGames?.SDK?.game?.loadingStop?.();
+            }
             const mute = Boolean(w.CrazyGames?.SDK?.game?.settings?.muteAudio);
             if (mute !== this.platformMuted) {
               this.platformMuted = mute;
@@ -337,6 +347,19 @@ class MultiPortalAdapter implements PlatformAdapter {
               this.platformMuted = nextMute;
               this.onMuteHook?.(nextMute);
             });
+            try {
+              const cgRaw = w.CrazyGames?.SDK?.data?.getItem?.(STORAGE_KEY);
+              if (cgRaw) {
+                const cloudSave = sanitizeSaveData(JSON.parse(cgRaw));
+                if (this.onCloudDataHook) {
+                  this.onCloudDataHook(cloudSave);
+                } else {
+                  this.pendingCloudData = cloudSave;
+                }
+              }
+            } catch {
+              // Ignore if Data Module is disabled in portal settings.
+            }
           })
           .catch(() => {
             // Ad-blocker or Basic Launch: keep game running smoothly.
@@ -363,12 +386,31 @@ class MultiPortalAdapter implements PlatformAdapter {
     }
   }
 
+  registerCloudDataHook(onCloudLoad: (data: SaveData) => void): void {
+    this.onCloudDataHook = onCloudLoad;
+    if (this.pendingCloudData) {
+      const pending = this.pendingCloudData;
+      this.pendingCloudData = null;
+      onCloudLoad(pending);
+    }
+  }
+
+  celebrate(): void {
+    try {
+      this.win?.CrazyGames?.SDK?.game?.happytime?.();
+    } catch {
+      // Ignore if SDK unavailable.
+    }
+  }
+
   loadingFinished(): void {
     if (this.hasSignaledLoaded) return;
     this.hasSignaledLoaded = true;
     try {
       this.win?.PokiSDK?.gameLoadingFinished?.();
-      this.win?.CrazyGames?.SDK?.game?.loadingStop?.();
+      if (this.crazySdkReady) {
+        this.win?.CrazyGames?.SDK?.game?.loadingStop?.();
+      }
     } catch {
       // Ignore portal reporting failure.
     }

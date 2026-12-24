@@ -405,12 +405,77 @@ export class GameScene extends Phaser.Scene {
       this.audio.setPlatformMuted(muted);
       this.updateMuteLabel();
     });
+    platform.registerCloudDataHook((cloud) => {
+      this.mergeCloudSaveData(cloud);
+    });
     if (platform.isPlatformMuted) {
       this.audio.setPlatformMuted(true);
       this.updateMuteLabel();
     }
     platform.loadingFinished();
     // Portal QA compliance: defer platform.gameplayStart() until the first player input.
+  }
+
+  private mergeCloudSaveData(cloud: SaveData): void {
+    let changed = false;
+    if (cloud.highScore > this.saveData.highScore) {
+      this.saveData.highScore = cloud.highScore;
+      changed = true;
+    }
+    if (cloud.scrap > this.saveData.scrap) {
+      this.saveData.scrap = cloud.scrap;
+      changed = true;
+    }
+    if (cloud.titansWoken > this.saveData.titansWoken) {
+      this.saveData.titansWoken = cloud.titansWoken;
+      changed = true;
+    }
+    if (cloud.bestCombo > this.saveData.bestCombo) {
+      this.saveData.bestCombo = cloud.bestCombo;
+      changed = true;
+    }
+    if (
+      cloud.bestWinTimeMs !== null &&
+      (this.saveData.bestWinTimeMs === null ||
+        cloud.bestWinTimeMs < this.saveData.bestWinTimeMs)
+    ) {
+      this.saveData.bestWinTimeMs = cloud.bestWinTimeMs;
+      changed = true;
+    }
+    (['battery', 'preview', 'startTools', 'dampener'] as const).forEach((k) => {
+      if (cloud.upgrades[k] > this.saveData.upgrades[k]) {
+        this.saveData.upgrades[k] = cloud.upgrades[k];
+        changed = true;
+      }
+    });
+    for (const a of cloud.achievements) {
+      if (!this.saveData.achievements.includes(a)) {
+        this.saveData.achievements.push(a);
+        changed = true;
+      }
+    }
+    for (const t of cloud.unlockedThemes) {
+      if (!this.saveData.unlockedThemes.includes(t)) {
+        this.saveData.unlockedThemes.push(t);
+        changed = true;
+      }
+    }
+    if (cloud.tutorialDone && !this.saveData.tutorialDone) {
+      this.saveData.tutorialDone = true;
+      this.tutorialStep = 4;
+      this.updateHintState();
+      changed = true;
+    }
+    if (changed) {
+      const grant = getStartingToolGrant(this.saveData.upgrades.startTools);
+      this.saveData.tools.shake = Math.max(this.saveData.tools.shake, grant.shake);
+      this.saveData.tools.laser = Math.max(this.saveData.tools.laser, grant.laser);
+      this.magnetMaxBattery = getBatteryCapacity(this.saveData.upgrades.battery);
+      this.magnetBattery = this.magnetMaxBattery;
+      this.updateHUD();
+      this.updateToolButtons();
+      this.drawMagnetGauge();
+    }
   }
 
   private ensureGameplayStarted(): void {
@@ -4101,6 +4166,7 @@ export class GameScene extends Phaser.Scene {
       this.runTitansWoken += 1;
       this.saveData.titansWoken += 1;
       this.unlockAchievement('first_titan');
+      platform.celebrate();
       if (this.score > this.saveData.highScore) {
         this.saveData.highScore = this.score;
       }
@@ -4812,6 +4878,7 @@ export class GameScene extends Phaser.Scene {
 
     platform.save(this.saveData);
     platform.postScore(this.score);
+    platform.celebrate();
     platform.gameplayStop();
     this.audio.setAmbientState(false, false, 0);
     this.updateHUD();
@@ -5182,6 +5249,7 @@ export class GameScene extends Phaser.Scene {
     this.audio.setAmbientState(false, false, 0);
     platform.save(this.saveData);
     platform.postScore(this.score);
+    platform.celebrate();
     platform.gameplayStop();
     this.openGameOverModal();
   }
