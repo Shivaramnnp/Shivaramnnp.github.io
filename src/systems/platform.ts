@@ -1,8 +1,9 @@
 /**
  * Unified Multi-Portal SDK Adapter for HTML5 gaming platforms:
  * - Poki.com (`window.PokiSDK`)
+ * - CrazyGames (`window.CrazyGames.SDK` v3)
  * - JioGames (`window.JioGames` / `window.JioSDK`)
- * - Offline / Standalone Basic Launch (`ADS_ENABLED = false`)
+ * - Offline / Standalone / Basic Launch (`ADS_ENABLED = false`)
  *
  * Strictly enforces Poki & JioGames QA constraints:
  * - Deduped `gameplayStart()` / `gameplayStop()` alternation (never fires twice consecutively)
@@ -79,13 +80,36 @@ interface JioGamesGlobal {
   ) => void;
 }
 
+interface CrazyGamesSDKGlobal {
+  init?: () => Promise<void>;
+  game?: {
+    loadingStart?: () => void;
+    loadingStop?: () => void;
+    gameplayStart?: () => void;
+    gameplayStop?: () => void;
+  };
+  ad?: {
+    requestAd?: (
+      type: 'midgame' | 'rewarded',
+      callbacks?: {
+        adStarted?: () => void;
+        adFinished?: () => void;
+        adError?: (error?: unknown) => void;
+      }
+    ) => void;
+  };
+}
+
 interface PortalWindow extends Window {
   PokiSDK?: PokiSDKGlobal;
   JioGames?: JioGamesGlobal;
   JioSDK?: JioGamesGlobal;
+  CrazyGames?: {
+    SDK?: CrazyGamesSDKGlobal;
+  };
 }
 
-export type PortalBackend = 'poki' | 'jiogames' | 'standalone';
+export type PortalBackend = 'poki' | 'crazygames' | 'jiogames' | 'standalone';
 
 export interface PlatformAdapter {
   readonly backend: PortalBackend;
@@ -245,6 +269,7 @@ class MultiPortalAdapter implements PlatformAdapter {
   get backend(): PortalBackend {
     const w = this.win;
     if (w?.PokiSDK) return 'poki';
+    if (w?.CrazyGames?.SDK) return 'crazygames';
     if (w?.JioGames || w?.JioSDK) return 'jiogames';
     return 'standalone';
   }
@@ -266,6 +291,15 @@ class MultiPortalAdapter implements PlatformAdapter {
           // Ad-blocker or standalone preview: keep game running smoothly.
         });
       }
+      if (w.CrazyGames?.SDK?.init) {
+        void w.CrazyGames.SDK.init()
+          .then(() => {
+            w.CrazyGames?.SDK?.game?.loadingStart?.();
+          })
+          .catch(() => {
+            // Ad-blocker or Basic Launch: keep game running smoothly.
+          });
+      }
       if (w.JioGames || w.JioSDK) {
         this.cacheAd('interstitial');
         this.cacheAd('rewarded');
@@ -285,6 +319,7 @@ class MultiPortalAdapter implements PlatformAdapter {
     this.hasSignaledLoaded = true;
     try {
       this.win?.PokiSDK?.gameLoadingFinished?.();
+      this.win?.CrazyGames?.SDK?.game?.loadingStop?.();
     } catch {
       // Ignore portal reporting failure.
     }
@@ -295,6 +330,7 @@ class MultiPortalAdapter implements PlatformAdapter {
     this.isGameplayActive = true;
     try {
       this.win?.PokiSDK?.gameplayStart?.();
+      this.win?.CrazyGames?.SDK?.game?.gameplayStart?.();
     } catch {
       // Ignore if SDK blocked.
     }
@@ -305,6 +341,7 @@ class MultiPortalAdapter implements PlatformAdapter {
     this.isGameplayActive = false;
     try {
       this.win?.PokiSDK?.gameplayStop?.();
+      this.win?.CrazyGames?.SDK?.game?.gameplayStop?.();
     } catch {
       // Ignore if SDK blocked.
     }
@@ -334,6 +371,7 @@ class MultiPortalAdapter implements PlatformAdapter {
   async midgame(): Promise<void> {
     if (!this.adsEnabled || this.adPlaying) return;
     const poki = this.win?.PokiSDK;
+    const crazy = this.win?.CrazyGames?.SDK?.ad;
     const jio = this.win?.JioGames ?? this.win?.JioSDK;
 
     if (poki?.commercialBreak) {
@@ -348,6 +386,37 @@ class MultiPortalAdapter implements PlatformAdapter {
       } finally {
         this.endAd();
       }
+      return;
+    }
+
+    if (crazy?.requestAd) {
+      this.beginAd();
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = (): void => {
+          if (done) return;
+          done = true;
+          this.endAd();
+          resolve();
+        };
+        const guard = setTimeout(finish, 12000);
+        try {
+          crazy.requestAd?.('midgame', {
+            adStarted: () => this.onAdStartHook?.(),
+            adFinished: () => {
+              clearTimeout(guard);
+              finish();
+            },
+            adError: () => {
+              clearTimeout(guard);
+              finish();
+            },
+          });
+        } catch {
+          clearTimeout(guard);
+          finish();
+        }
+      });
       return;
     }
 
@@ -385,6 +454,7 @@ class MultiPortalAdapter implements PlatformAdapter {
   async rewarded(_placement: string): Promise<boolean> {
     if (!this.adsEnabled || this.adPlaying) return false;
     const poki = this.win?.PokiSDK;
+    const crazy = this.win?.CrazyGames?.SDK?.ad;
     const jio = this.win?.JioGames ?? this.win?.JioSDK;
 
     if (poki?.rewardedBreak) {
@@ -400,6 +470,36 @@ class MultiPortalAdapter implements PlatformAdapter {
       } finally {
         this.endAd();
       }
+    }
+
+    if (crazy?.requestAd) {
+      this.beginAd();
+      return new Promise<boolean>((resolve) => {
+        let done = false;
+        const finish = (granted: boolean): void => {
+          if (done) return;
+          done = true;
+          this.endAd();
+          resolve(granted);
+        };
+        const guard = setTimeout(() => finish(false), 20000);
+        try {
+          crazy.requestAd?.('rewarded', {
+            adStarted: () => this.onAdStartHook?.(),
+            adFinished: () => {
+              clearTimeout(guard);
+              finish(true);
+            },
+            adError: () => {
+              clearTimeout(guard);
+              finish(false);
+            },
+          });
+        } catch {
+          clearTimeout(guard);
+          finish(false);
+        }
+      });
     }
 
     if (jio?.showAd) {

@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "build:poki": "npm run build && node scripts/pack-poki.mjs",
+    "build:poki": "npm run build && node scripts/pack-portals.mjs poki",
+    "build:crazygames": "npm run build && node scripts/pack-portals.mjs crazygames",
+    "build:portals": "npm run build && node scripts/pack-portals.mjs all",
     "preview": "vite preview"
   },
   "dependencies": {
