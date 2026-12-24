@@ -82,6 +82,10 @@ interface JioGamesGlobal {
 
 interface CrazyGamesSDKGlobal {
   init?: () => Promise<void>;
+  data?: {
+    getItem?: (key: string) => string | null;
+    setItem?: (key: string, value: string) => void;
+  };
   game?: {
     loadingStart?: () => void;
     loadingStop?: () => void;
@@ -555,15 +559,29 @@ class MultiPortalAdapter implements PlatformAdapter {
   }
 
   save(data: SaveData): void {
+    const sanitized = sanitizeSaveData(data);
+    const payload = JSON.stringify(sanitized);
     try {
-      const sanitized = sanitizeSaveData(data);
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
+      window.localStorage.setItem(STORAGE_KEY, payload);
     } catch {
       // Ignore storage errors inside restricted iframes or private/incognito mode.
+    }
+    try {
+      this.win?.CrazyGames?.SDK?.data?.setItem?.(STORAGE_KEY, payload);
+    } catch {
+      // Ignore if CrazyGames Data Module is disabled or unavailable locally.
     }
   }
 
   load(): SaveData {
+    try {
+      const cgRaw = this.win?.CrazyGames?.SDK?.data?.getItem?.(STORAGE_KEY);
+      if (cgRaw) {
+        return sanitizeSaveData(JSON.parse(cgRaw));
+      }
+    } catch {
+      // Ignore CrazyGames Data Module errors before init or when disabled.
+    }
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return createDefaultSaveData();
