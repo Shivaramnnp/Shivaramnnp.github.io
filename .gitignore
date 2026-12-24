@@ -1,0 +1,6 @@
+node_modules/
+dist/
+dist-poki/
+poki-screenshots/
+*.zip
+.DS_Store
