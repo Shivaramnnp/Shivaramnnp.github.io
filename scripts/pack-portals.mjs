@@ -53,6 +53,11 @@ if (target === 'poki' || target === 'all') {
 
 if (target === 'crazygames' || target === 'all') {
   packVariant(
+    'dist-crazygames-basic',
+    'scrap-titan-crazygames-basic.zip',
+    '    <script>window.__PORTAL_NO_ADS__ = true;</script>\n    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>'
+  );
+  packVariant(
     'dist-crazygames',
     'scrap-titan-crazygames.zip',
     '    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>'

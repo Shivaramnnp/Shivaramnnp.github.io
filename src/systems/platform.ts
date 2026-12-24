@@ -109,6 +109,7 @@ interface CrazyGamesSDKGlobal {
 }
 
 interface PortalWindow extends Window {
+  __PORTAL_NO_ADS__?: boolean;
   PokiSDK?: PokiSDKGlobal;
   JioGames?: JioGamesGlobal;
   JioSDK?: JioGamesGlobal;
@@ -301,6 +302,7 @@ class MultiPortalAdapter implements PlatformAdapter {
   }
 
   get adsEnabled(): boolean {
+    if (this.win?.__PORTAL_NO_ADS__) return false;
     return ADS_ENABLED || this.backend !== 'standalone';
   }
 
