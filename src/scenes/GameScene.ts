@@ -401,6 +401,14 @@ export class GameScene extends Phaser.Scene {
         this.updateMuteLabel();
       }
     );
+    platform.registerMuteHook((muted) => {
+      this.audio.setPlatformMuted(muted);
+      this.updateMuteLabel();
+    });
+    if (platform.isPlatformMuted) {
+      this.audio.setPlatformMuted(true);
+      this.updateMuteLabel();
+    }
     platform.loadingFinished();
     // Portal QA compliance: defer platform.gameplayStart() until the first player input.
   }

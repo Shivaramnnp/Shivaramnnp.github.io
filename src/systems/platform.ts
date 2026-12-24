@@ -87,6 +87,10 @@ interface CrazyGamesSDKGlobal {
     setItem?: (key: string, value: string) => void;
   };
   game?: {
+    settings?: {
+      muteAudio?: boolean;
+    };
+    addSettingsChangeListener?: (cb: (settings: { muteAudio?: boolean }) => void) => void;
     loadingStart?: () => void;
     loadingStop?: () => void;
     gameplayStart?: () => void;
@@ -119,7 +123,9 @@ export interface PlatformAdapter {
   readonly backend: PortalBackend;
   readonly adsEnabled: boolean;
   readonly isAdPlaying: boolean;
+  readonly isPlatformMuted: boolean;
   registerAdHooks(onAdStart: () => void, onAdEnd: () => void): void;
+  registerMuteHook(onMuteChange: (muted: boolean) => void): void;
   loadingFinished(): void;
   gameplayStart(): void;
   gameplayStop(): void;
@@ -259,11 +265,27 @@ class MultiPortalAdapter implements PlatformAdapter {
   private isGameplayActive = false;
   private hasSignaledLoaded = false;
   private adPlaying = false;
+  private platformMuted = false;
   private onAdStartHook: (() => void) | null = null;
   private onAdEndHook: (() => void) | null = null;
+  private onMuteHook: ((muted: boolean) => void) | null = null;
 
   constructor() {
+    this.detectInitialQueryMute();
     this.initDetectedSdk();
+  }
+
+  private detectInitialQueryMute(): void {
+    try {
+      if (typeof window !== 'undefined' && window.location?.search) {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('muteAudio') === 'true') {
+          this.platformMuted = true;
+        }
+      }
+    } catch {
+      // Ignore query parsing errors.
+    }
   }
 
   private get win(): PortalWindow | null {
@@ -286,6 +308,10 @@ class MultiPortalAdapter implements PlatformAdapter {
     return this.adPlaying;
   }
 
+  get isPlatformMuted(): boolean {
+    return this.platformMuted;
+  }
+
   private initDetectedSdk(): void {
     const w = this.win;
     if (!w) return;
@@ -299,6 +325,16 @@ class MultiPortalAdapter implements PlatformAdapter {
         void w.CrazyGames.SDK.init()
           .then(() => {
             w.CrazyGames?.SDK?.game?.loadingStart?.();
+            const mute = Boolean(w.CrazyGames?.SDK?.game?.settings?.muteAudio);
+            if (mute !== this.platformMuted) {
+              this.platformMuted = mute;
+              this.onMuteHook?.(mute);
+            }
+            w.CrazyGames?.SDK?.game?.addSettingsChangeListener?.((settings) => {
+              const nextMute = Boolean(settings?.muteAudio);
+              this.platformMuted = nextMute;
+              this.onMuteHook?.(nextMute);
+            });
           })
           .catch(() => {
             // Ad-blocker or Basic Launch: keep game running smoothly.
@@ -316,6 +352,13 @@ class MultiPortalAdapter implements PlatformAdapter {
   registerAdHooks(onAdStart: () => void, onAdEnd: () => void): void {
     this.onAdStartHook = onAdStart;
     this.onAdEndHook = onAdEnd;
+  }
+
+  registerMuteHook(onMuteChange: (muted: boolean) => void): void {
+    this.onMuteHook = onMuteChange;
+    if (this.platformMuted) {
+      onMuteChange(true);
+    }
   }
 
   loadingFinished(): void {

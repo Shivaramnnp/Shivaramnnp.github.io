@@ -24,6 +24,7 @@ export class ScrapAudio {
 
   private userMuted = false;
   private adMuted = false;
+  private platformMuted = false;
   private lastClankTime = 0;
   private lastWarningTime = 0;
   private lastVolatileTickTime = 0;
@@ -33,16 +34,27 @@ export class ScrapAudio {
   }
 
   private get effectiveMuted(): boolean {
-    return this.userMuted || this.adMuted;
+    return this.userMuted || this.adMuted || this.platformMuted;
   }
 
   isMuted(): boolean {
-    return this.userMuted;
+    return this.userMuted || this.platformMuted;
   }
 
   setMuted(muted: boolean): void {
     this.userMuted = muted;
     this.applyMasterGain();
+  }
+
+  /** Enforces portal-level mute settings (CrazyGames muteAudio takes priority over in-game toggle). */
+  setPlatformMuted(muted: boolean): void {
+    this.platformMuted = muted;
+    this.applyMasterGain();
+    if (muted) {
+      this.suspend();
+    } else if (!this.effectiveMuted) {
+      this.resume();
+    }
   }
 
   /** Temporarily mutes during portal ads without erasing player's sound preference. */
@@ -51,7 +63,7 @@ export class ScrapAudio {
     this.applyMasterGain();
     if (muted) {
       this.suspend();
-    } else if (!this.userMuted) {
+    } else if (!this.effectiveMuted) {
       this.resume();
     }
   }
@@ -73,6 +85,11 @@ export class ScrapAudio {
   }
 
   toggleMute(): boolean {
+    if (this.platformMuted) {
+      this.userMuted = true;
+      this.applyMasterGain();
+      return true;
+    }
     this.setMuted(!this.userMuted);
     return this.userMuted;
   }
