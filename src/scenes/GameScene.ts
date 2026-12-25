@@ -405,6 +405,17 @@ export class GameScene extends Phaser.Scene {
       this.audio.setPlatformMuted(muted);
       this.updateMuteLabel();
     });
+    platform.registerPauseHook((paused) => {
+      if (paused) {
+        this.audio.setPlatformMuted(true);
+        if (this.gameState === 'playing' && !platform.isAdPlaying) {
+          this.openPauseModal();
+        }
+      } else {
+        this.audio.setPlatformMuted(platform.isPlatformMuted);
+        this.updateMuteLabel();
+      }
+    });
     platform.registerCloudDataHook((cloud) => {
       this.mergeCloudSaveData(cloud);
     });

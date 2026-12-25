@@ -57,7 +57,7 @@
   <body>
     <div id="game-container"></div>
     <script>
-      // Prevent host portal webpage mouse-wheel scrolling (Poki & JioGames QA).
+      // Prevent host portal webpage mouse-wheel scrolling & browser context menus (Poki / Yandex / JioGames QA).
       // Arrow/Space/Backspace scroll-locking is handled inside Phaser capture AFTER key queuing.
       window.addEventListener(
         'wheel',
@@ -66,6 +66,9 @@
         },
         { passive: false }
       );
+      window.addEventListener('contextmenu', function (ev) {
+        ev.preventDefault();
+      });
     </script>
     <!-- Portal Integration: Before uploading to Poki.com or JioGames, insert the portal SDK <script> tag here. -->
     <script type="module" src="/src/main.ts"></script>

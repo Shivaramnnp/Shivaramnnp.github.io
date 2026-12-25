@@ -3,10 +3,16 @@ import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 
 /**
- * Packages clean root-level ZIP builds from `dist/` for multiple web portals:
- * - standalone / itch.io / JioGames base / CrazyGames Basic Launch (`scrap-titan-portal.zip`)
- * - Poki.com (`scrap-titan-poki.zip` with `poki-sdk.js`)
- * - CrazyGames Full Launch (`scrap-titan-crazygames.zip` with `crazygames-sdk-v3.js`)
+ * Multi-portal release packager for Scrap Titan:
+ * Builds clean root-level ZIPs and extracted folders from `dist/` for:
+ * - Playgama (`scrap-titan-playgama.zip` + `playgama-bridge-config.json`)
+ * - Yandex Games (`scrap-titan-yandex.zip`)
+ * - Poki.com (`scrap-titan-poki.zip`)
+ * - CrazyGames Basic Launch (`scrap-titan-crazygames-basic.zip`) & Full Launch (`scrap-titan-crazygames.zip`)
+ * - GamePix (`scrap-titan-gamepix.zip`)
+ * - GameDistribution (`scrap-titan-gamedistribution.zip`)
+ * - GameMonetize (`scrap-titan-gamemonetize.zip`)
+ * - Generic standalone / itch.io / GameFlare / Famobi / JioGames base (`scrap-titan-portal.zip`)
  */
 
 const rootDir = resolve(process.cwd());
@@ -16,13 +22,17 @@ if (!existsSync(distDir)) {
   throw new Error('dist/ directory not found; run `npm run build` first.');
 }
 
-function packVariant(outDirName, zipName, sdkScriptTag) {
+function packVariant(outDirName, zipName, sdkScriptTag, extraFiles = {}) {
   const targetDir = join(rootDir, outDirName);
   const zipOut = join(rootDir, zipName);
 
   rmSync(targetDir, { recursive: true, force: true });
   mkdirSync(targetDir, { recursive: true });
   cpSync(distDir, targetDir, { recursive: true });
+
+  for (const [relPath, contents] of Object.entries(extraFiles)) {
+    writeFileSync(join(targetDir, relPath), contents, 'utf8');
+  }
 
   const indexPath = join(targetDir, 'index.html');
   let html = readFileSync(indexPath, 'utf8');
@@ -62,6 +72,77 @@ if (target === 'crazygames' || target === 'all') {
     'scrap-titan-crazygames.zip',
     '    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>'
   );
+}
+
+if (target === 'playgama' || target === 'all') {
+  const playgamaConfig = JSON.stringify(
+    {
+      advertisement: {
+        minimumDelayBetweenInterstitial: 60,
+        interstitial: {
+          disable: false,
+          preloadOnStart: 'between_runs',
+          placementFallback: 'between_runs',
+          placements: [{ id: 'between_runs' }],
+        },
+        rewarded: {
+          placements: [{ id: 'clear_top_third' }, { id: 'bonus_scrap' }],
+        },
+      },
+    },
+    null,
+    2
+  );
+  packVariant(
+    'dist-playgama',
+    'scrap-titan-playgama.zip',
+    '    <script src="https://bridge.playgama.com/v2/stable/playgama-bridge.js"></script>',
+    { 'playgama-bridge-config.json': playgamaConfig }
+  );
+}
+
+if (target === 'yandex' || target === 'all') {
+  packVariant(
+    'dist-yandex',
+    'scrap-titan-yandex.zip',
+    '    <script src="https://yandex.ru/games/sdk/v2"></script>'
+  );
+}
+
+if (target === 'gamepix' || target === 'all') {
+  packVariant(
+    'dist-gamepix',
+    'scrap-titan-gamepix.zip',
+    '    <script>window.GamePixConfig = { lifecycle: "manual" };</script>\n    <script src="https://integration.gamepix.com/sdk/v3/gamepix.sdk.js"></script>'
+  );
+}
+
+if (target === 'gamedistribution' || target === 'all') {
+  const gdTag = `    <script>
+      window.GD_OPTIONS = {
+        gameId: "YOUR_GAMEDISTRIBUTION_GAME_ID",
+        onEvent: function(ev) {
+          if (ev.name === "SDK_GAME_PAUSE") window.dispatchEvent(new Event("portal_sdk_pause"));
+          if (ev.name === "SDK_GAME_START") window.dispatchEvent(new Event("portal_sdk_resume"));
+        }
+      };
+    </script>
+    <script src="https://html5.api.gamedistribution.com/libs/gd/api.js"></script>`;
+  packVariant('dist-gamedistribution', 'scrap-titan-gamedistribution.zip', gdTag);
+}
+
+if (target === 'gamemonetize' || target === 'all') {
+  const gmTag = `    <script>
+      window.SDK_OPTIONS = {
+        gameId: "YOUR_GAMEMONETIZE_GAME_ID",
+        onEvent: function(ev) {
+          if (ev.name === "SDK_GAME_PAUSE") window.dispatchEvent(new Event("portal_sdk_pause"));
+          if (ev.name === "SDK_GAME_START") window.dispatchEvent(new Event("portal_sdk_resume"));
+        }
+      };
+    </script>
+    <script src="https://api.gamemonetize.com/sdk.js"></script>`;
+  packVariant('dist-gamemonetize', 'scrap-titan-gamemonetize.zip', gmTag);
 }
 
 if (target === 'portal' || target === 'all') {

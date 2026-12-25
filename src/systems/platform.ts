@@ -1,16 +1,13 @@
 /**
  * Unified Multi-Portal SDK Adapter for HTML5 gaming platforms:
  * - Poki.com (`window.PokiSDK`)
- * - CrazyGames (`window.CrazyGames.SDK` v3)
+ * - CrazyGames (`window.CrazyGames.SDK` v3 + Data Module + muteAudio)
+ * - Playgama (`window.bridge` v2 + Storage + Events)
+ * - Yandex Games (`window.YaGames` v2 + LoadingAPI + GameplayAPI + Player Data)
+ * - GamePix (`window.GamePix` v3 + manual lifecycle + ads + pause/resume)
+ * - GameDistribution (`window.gdsdk`) & GameMonetize (`window.sdk`)
  * - JioGames (`window.JioGames` / `window.JioSDK`)
  * - Offline / Standalone / Basic Launch (`ADS_ENABLED = false`)
- *
- * Strictly enforces Poki & JioGames QA constraints:
- * - Deduped `gameplayStart()` / `gameplayStop()` alternation (never fires twice consecutively)
- * - Fires `loadingFinished()` once when gameplay is ready
- * - Mutes audio & locks game inputs cleanly during `commercialBreak` / `rewardedBreak` without mutating user mute state
- * - Ad-blocker & offline resilient (`try/catch`, safe fallbacks, zero uncaught promise rejections)
- * - Safe `localStorage` access in Incognito / third-party cookie restricted iframes
  */
 
 export const ADS_ENABLED = false;
@@ -68,18 +65,6 @@ interface PokiSDKGlobal {
   rewardedBreak?: (onStart?: () => void) => Promise<boolean>;
 }
 
-interface JioGamesGlobal {
-  postScore?: (score: number, cb?: (res: unknown) => void) => void;
-  cacheAd?: (adType: string, cb?: (res: unknown) => void) => void;
-  showAd?: (
-    adType: string,
-    handlers?: {
-      onAdClosed?: (data?: { isRewarded?: boolean; completed?: boolean }) => void;
-      onAdFailed?: () => void;
-    }
-  ) => void;
-}
-
 interface CrazyGamesSDKGlobal {
   init?: () => Promise<void>;
   data?: {
@@ -109,17 +94,126 @@ interface CrazyGamesSDKGlobal {
   };
 }
 
-interface PortalWindow extends Window {
-  __PORTAL_NO_ADS__?: boolean;
-  PokiSDK?: PokiSDKGlobal;
-  JioGames?: JioGamesGlobal;
-  JioSDK?: JioGamesGlobal;
-  CrazyGames?: {
-    SDK?: CrazyGamesSDKGlobal;
+interface PlaygamaBridgeGlobal {
+  EVENT_NAME?: {
+    INTERSTITIAL_STATE_CHANGED?: string;
+    REWARDED_STATE_CHANGED?: string;
+    AUDIO_STATE_CHANGED?: string;
+    PAUSE_STATE_CHANGED?: string;
+  };
+  initialize?: () => Promise<void>;
+  platform?: {
+    sendMessage?: (msg: string) => Promise<void> | void;
+    isAudioEnabled?: boolean;
+    isPaused?: boolean;
+    on?: (eventName: string, cb: (payload: unknown) => void) => void;
+  };
+  advertisement?: {
+    isInterstitialSupported?: boolean;
+    isRewardedSupported?: boolean;
+    showInterstitial?: (placement?: string) => Promise<void>;
+    showRewarded?: (placement?: string) => Promise<void>;
+    on?: (eventName: string, cb: (state: string) => void) => void;
+  };
+  storage?: {
+    get?: (keys: string[]) => Promise<(string | null)[]>;
+    set?: (key: string, value: string) => Promise<void>;
   };
 }
 
-export type PortalBackend = 'poki' | 'crazygames' | 'jiogames' | 'standalone';
+interface YandexPlayer {
+  getData?: (keys?: string[]) => Promise<Record<string, unknown>>;
+  setData?: (data: Record<string, unknown>, flush?: boolean) => Promise<void>;
+}
+
+interface YandexSDKInstance {
+  features?: {
+    LoadingAPI?: { ready?: () => void };
+    GameplayAPI?: { start?: () => void; stop?: () => void };
+  };
+  adv?: {
+    showFullscreenAdv?: (opts: {
+      callbacks?: {
+        onOpen?: () => void;
+        onClose?: (wasShown?: boolean) => void;
+        onError?: (err?: unknown) => void;
+      };
+    }) => void;
+    showRewardedVideo?: (opts: {
+      callbacks?: {
+        onOpen?: () => void;
+        onRewarded?: () => void;
+        onClose?: () => void;
+        onError?: (err?: unknown) => void;
+      };
+    }) => void;
+  };
+  getPlayer?: (opts?: { scopes?: boolean }) => Promise<YandexPlayer>;
+  on?: (eventName: string, cb: () => void) => void;
+}
+
+interface YaGamesGlobal {
+  init?: () => Promise<YandexSDKInstance>;
+}
+
+interface GamePixGlobal {
+  events?: {
+    on?: (event: string, cb: () => void) => void;
+  };
+  lifecycle?: {
+    loading?: (pct: number) => void;
+    loaded?: () => Promise<void> | void;
+    gameStart?: () => void;
+  };
+  ads?: {
+    interstitial?: () => Promise<unknown>;
+    reward?: () => Promise<boolean>;
+  };
+}
+
+interface GDSDKGlobal {
+  showAd?: (type?: 'rewarded') => Promise<void> | void;
+}
+
+interface GMSDKGlobal {
+  showBanner?: () => Promise<void> | void;
+}
+
+interface JioGamesGlobal {
+  postScore?: (score: number, cb?: (res: unknown) => void) => void;
+  cacheAd?: (adType: string, cb?: (res: unknown) => void) => void;
+  showAd?: (
+    adType: string,
+    handlers?: {
+      onAdClosed?: (data?: { isRewarded?: boolean; completed?: boolean }) => void;
+      onAdFailed?: () => void;
+    }
+  ) => void;
+}
+
+interface PortalWindow extends Window {
+  __PORTAL_NO_ADS__?: boolean;
+  PokiSDK?: PokiSDKGlobal;
+  CrazyGames?: { SDK?: CrazyGamesSDKGlobal };
+  bridge?: PlaygamaBridgeGlobal;
+  YaGames?: YaGamesGlobal;
+  GamePix?: GamePixGlobal;
+  gdsdk?: GDSDKGlobal;
+  sdk?: GMSDKGlobal;
+  JioGames?: JioGamesGlobal;
+  JioSDK?: JioGamesGlobal;
+}
+
+export type PortalBackend =
+  | 'poki'
+  | 'crazygames'
+  | 'playgama'
+  | 'yandex'
+  | 'gamepix'
+  | 'gamedistribution'
+  | 'gamemonetize'
+  | 'jiogames'
+  | 'standalone';
 
 export interface PlatformAdapter {
   readonly backend: PortalBackend;
@@ -128,6 +222,7 @@ export interface PlatformAdapter {
   readonly isPlatformMuted: boolean;
   registerAdHooks(onAdStart: () => void, onAdEnd: () => void): void;
   registerMuteHook(onMuteChange: (muted: boolean) => void): void;
+  registerPauseHook(onPauseChange: (paused: boolean) => void): void;
   registerCloudDataHook(onCloudLoad: (data: SaveData) => void): void;
   celebrate(): void;
   loadingFinished(): void;
@@ -269,30 +364,25 @@ class MultiPortalAdapter implements PlatformAdapter {
   private isGameplayActive = false;
   private hasSignaledLoaded = false;
   private crazySdkReady = false;
+  private playgamaReady = false;
+  private ysdk: YandexSDKInstance | null = null;
+  private yandexPlayer: YandexPlayer | null = null;
   private adPlaying = false;
   private platformMuted = false;
+
   private onAdStartHook: (() => void) | null = null;
   private onAdEndHook: (() => void) | null = null;
   private onMuteHook: ((muted: boolean) => void) | null = null;
+  private onPauseHook: ((paused: boolean) => void) | null = null;
   private onCloudDataHook: ((data: SaveData) => void) | null = null;
   private pendingCloudData: SaveData | null = null;
 
+  private gdPendingEnd: (() => void) | null = null;
+
   constructor() {
     this.detectInitialQueryMute();
+    this.registerGlobalPortalEvents();
     this.initDetectedSdk();
-  }
-
-  private detectInitialQueryMute(): void {
-    try {
-      if (typeof window !== 'undefined' && window.location?.search) {
-        const params = new URLSearchParams(window.location.search);
-        if (params.get('muteAudio') === 'true') {
-          this.platformMuted = true;
-        }
-      }
-    } catch {
-      // Ignore query parsing errors.
-    }
   }
 
   private get win(): PortalWindow | null {
@@ -303,6 +393,11 @@ class MultiPortalAdapter implements PlatformAdapter {
     const w = this.win;
     if (w?.PokiSDK) return 'poki';
     if (w?.CrazyGames?.SDK) return 'crazygames';
+    if (w?.bridge) return 'playgama';
+    if (w?.YaGames) return 'yandex';
+    if (w?.GamePix) return 'gamepix';
+    if (w?.gdsdk) return 'gamedistribution';
+    if (w?.sdk) return 'gamemonetize';
     if (w?.JioGames || w?.JioSDK) return 'jiogames';
     return 'standalone';
   }
@@ -320,15 +415,55 @@ class MultiPortalAdapter implements PlatformAdapter {
     return this.platformMuted;
   }
 
+  private detectInitialQueryMute(): void {
+    try {
+      if (typeof window !== 'undefined' && window.location?.search) {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('muteAudio') === 'true') {
+          this.platformMuted = true;
+        }
+      }
+    } catch {
+      // Ignore query parsing errors.
+    }
+  }
+
+  private registerGlobalPortalEvents(): void {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('portal_sdk_pause', () => {
+      this.onPauseHook?.(true);
+    });
+    window.addEventListener('portal_sdk_resume', () => {
+      this.onPauseHook?.(false);
+      if (this.gdPendingEnd) {
+        const fn = this.gdPendingEnd;
+        this.gdPendingEnd = null;
+        fn();
+      }
+    });
+  }
+
+  private deliverCloudSave(parsed: unknown): void {
+    const cloudSave = sanitizeSaveData(parsed);
+    if (this.onCloudDataHook) {
+      this.onCloudDataHook(cloudSave);
+    } else {
+      this.pendingCloudData = cloudSave;
+    }
+  }
+
   private initDetectedSdk(): void {
     const w = this.win;
     if (!w) return;
     try {
+      // 1. Poki SDK
       if (w.PokiSDK?.init) {
         void w.PokiSDK.init().catch(() => {
-          // Ad-blocker or standalone preview: keep game running smoothly.
+          // Ad-blocker or standalone preview.
         });
       }
+
+      // 2. CrazyGames SDK v3
       if (w.CrazyGames?.SDK?.init) {
         void w.CrazyGames.SDK.init()
           .then(() => {
@@ -349,22 +484,94 @@ class MultiPortalAdapter implements PlatformAdapter {
             });
             try {
               const cgRaw = w.CrazyGames?.SDK?.data?.getItem?.(STORAGE_KEY);
-              if (cgRaw) {
-                const cloudSave = sanitizeSaveData(JSON.parse(cgRaw));
-                if (this.onCloudDataHook) {
-                  this.onCloudDataHook(cloudSave);
-                } else {
-                  this.pendingCloudData = cloudSave;
-                }
-              }
+              if (cgRaw) this.deliverCloudSave(JSON.parse(cgRaw));
             } catch {
-              // Ignore if Data Module is disabled in portal settings.
+              // Data module disabled or unavailable.
             }
           })
           .catch(() => {
-            // Ad-blocker or Basic Launch: keep game running smoothly.
+            // Ad-blocker or standalone fallback.
           });
       }
+
+      // 3. Playgama Bridge v2 SDK
+      if (w.bridge?.initialize) {
+        void w.bridge
+          .initialize()
+          .then(() => {
+            this.playgamaReady = true;
+            if (this.hasSignaledLoaded) {
+              void w.bridge?.platform?.sendMessage?.('game_ready');
+            }
+            if (w.bridge?.platform?.isAudioEnabled === false) {
+              this.platformMuted = true;
+              this.onMuteHook?.(true);
+            }
+            const audioEvt = w.bridge?.EVENT_NAME?.AUDIO_STATE_CHANGED ?? 'audio_state_changed';
+            const pauseEvt = w.bridge?.EVENT_NAME?.PAUSE_STATE_CHANGED ?? 'pause_state_changed';
+            w.bridge?.platform?.on?.(audioEvt, (isEnabled) => {
+              const mute = isEnabled === false;
+              this.platformMuted = mute;
+              this.onMuteHook?.(mute);
+            });
+            w.bridge?.platform?.on?.(pauseEvt, (isPaused) => {
+              this.onPauseHook?.(Boolean(isPaused));
+            });
+            void w.bridge?.storage
+              ?.get?.([STORAGE_KEY])
+              .then((vals) => {
+                const raw = Array.isArray(vals) ? vals[0] : null;
+                if (typeof raw === 'string' && raw.length > 0) {
+                  this.deliverCloudSave(JSON.parse(raw));
+                }
+              })
+              .catch(() => {
+                // Storage fallback stays localStorage.
+              });
+          })
+          .catch(() => {
+            // Ignore bridge errors locally.
+          });
+      }
+
+      // 4. Yandex Games SDK v2
+      if (w.YaGames?.init) {
+        void w.YaGames.init()
+          .then(async (ysdk) => {
+            this.ysdk = ysdk;
+            ysdk.on?.('game_api_pause', () => this.onPauseHook?.(true));
+            ysdk.on?.('game_api_resume', () => this.onPauseHook?.(false));
+            if (this.hasSignaledLoaded) {
+              ysdk.features?.LoadingAPI?.ready?.();
+            }
+            try {
+              const player = await ysdk.getPlayer?.({ scopes: false });
+              if (player) {
+                this.yandexPlayer = player;
+                const res = await player.getData?.([STORAGE_KEY]);
+                const raw = res?.[STORAGE_KEY];
+                if (typeof raw === 'string') {
+                  this.deliverCloudSave(JSON.parse(raw));
+                } else if (raw && typeof raw === 'object') {
+                  this.deliverCloudSave(raw);
+                }
+              }
+            } catch {
+              // Guest fallback stays localStorage.
+            }
+          })
+          .catch(() => {
+            // Ignore Yandex SDK load failure offline.
+          });
+      }
+
+      // 5. GamePix SDK v3
+      if (w.GamePix) {
+        w.GamePix.events?.on?.('pause', () => this.onPauseHook?.(true));
+        w.GamePix.events?.on?.('resume', () => this.onPauseHook?.(false));
+      }
+
+      // 6. JioGames SDK
       if (w.JioGames || w.JioSDK) {
         this.cacheAd('interstitial');
         this.cacheAd('rewarded');
@@ -384,6 +591,10 @@ class MultiPortalAdapter implements PlatformAdapter {
     if (this.platformMuted) {
       onMuteChange(true);
     }
+  }
+
+  registerPauseHook(onPauseChange: (paused: boolean) => void): void {
+    this.onPauseHook = onPauseChange;
   }
 
   registerCloudDataHook(onCloudLoad: (data: SaveData) => void): void {
@@ -411,6 +622,14 @@ class MultiPortalAdapter implements PlatformAdapter {
       if (this.crazySdkReady) {
         this.win?.CrazyGames?.SDK?.game?.loadingStop?.();
       }
+      if (this.playgamaReady) {
+        void this.win?.bridge?.platform?.sendMessage?.('game_ready');
+      }
+      this.ysdk?.features?.LoadingAPI?.ready?.();
+      if (this.win?.GamePix?.lifecycle) {
+        this.win.GamePix.lifecycle.loading?.(100);
+        void this.win.GamePix.lifecycle.loaded?.();
+      }
     } catch {
       // Ignore portal reporting failure.
     }
@@ -422,6 +641,11 @@ class MultiPortalAdapter implements PlatformAdapter {
     try {
       this.win?.PokiSDK?.gameplayStart?.();
       this.win?.CrazyGames?.SDK?.game?.gameplayStart?.();
+      if (this.playgamaReady) {
+        void this.win?.bridge?.platform?.sendMessage?.('gameplay_started');
+      }
+      this.ysdk?.features?.GameplayAPI?.start?.();
+      this.win?.GamePix?.lifecycle?.gameStart?.();
     } catch {
       // Ignore if SDK blocked.
     }
@@ -433,6 +657,10 @@ class MultiPortalAdapter implements PlatformAdapter {
     try {
       this.win?.PokiSDK?.gameplayStop?.();
       this.win?.CrazyGames?.SDK?.game?.gameplayStop?.();
+      if (this.playgamaReady) {
+        void this.win?.bridge?.platform?.sendMessage?.('gameplay_stopped');
+      }
+      this.ysdk?.features?.GameplayAPI?.stop?.();
     } catch {
       // Ignore if SDK blocked.
     }
@@ -461,26 +689,27 @@ class MultiPortalAdapter implements PlatformAdapter {
 
   async midgame(): Promise<void> {
     if (!this.adsEnabled || this.adPlaying) return;
-    const poki = this.win?.PokiSDK;
-    const crazy = this.win?.CrazyGames?.SDK?.ad;
-    const jio = this.win?.JioGames ?? this.win?.JioSDK;
+    const w = this.win;
+    if (!w) return;
 
-    if (poki?.commercialBreak) {
+    // Poki
+    if (w.PokiSDK?.commercialBreak) {
       this.beginAd();
       try {
         await Promise.race([
-          poki.commercialBreak(() => this.onAdStartHook?.()),
+          w.PokiSDK.commercialBreak(() => this.onAdStartHook?.()),
           new Promise<void>((resolve) => setTimeout(resolve, 12000)),
         ]);
       } catch {
-        // Ad-blocker or network timeout: continue gracefully.
+        // Ad-blocker fallback.
       } finally {
         this.endAd();
       }
       return;
     }
 
-    if (crazy?.requestAd) {
+    // CrazyGames
+    if (w.CrazyGames?.SDK?.ad?.requestAd) {
       this.beginAd();
       await new Promise<void>((resolve) => {
         let done = false;
@@ -492,7 +721,7 @@ class MultiPortalAdapter implements PlatformAdapter {
         };
         const guard = setTimeout(finish, 12000);
         try {
-          crazy.requestAd?.('midgame', {
+          w.CrazyGames?.SDK?.ad?.requestAd?.('midgame', {
             adStarted: () => this.onAdStartHook?.(),
             adFinished: () => {
               clearTimeout(guard);
@@ -511,6 +740,135 @@ class MultiPortalAdapter implements PlatformAdapter {
       return;
     }
 
+    // Playgama Bridge
+    if (w.bridge?.advertisement?.showInterstitial) {
+      if (w.bridge.advertisement.isInterstitialSupported === false) return;
+      this.beginAd();
+      try {
+        await Promise.race([
+          w.bridge.advertisement.showInterstitial('between_runs'),
+          new Promise<void>((resolve) => setTimeout(resolve, 12000)),
+        ]);
+      } catch {
+        // Ignore ad error or adblock.
+      } finally {
+        this.endAd();
+      }
+      return;
+    }
+
+    // Yandex Games
+    if (this.ysdk?.adv?.showFullscreenAdv) {
+      this.beginAd();
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = (): void => {
+          if (done) return;
+          done = true;
+          this.endAd();
+          resolve();
+        };
+        const guard = setTimeout(finish, 12000);
+        try {
+          this.ysdk?.adv?.showFullscreenAdv?.({
+            callbacks: {
+              onOpen: () => this.onAdStartHook?.(),
+              onClose: () => {
+                clearTimeout(guard);
+                finish();
+              },
+              onError: () => {
+                clearTimeout(guard);
+                finish();
+              },
+            },
+          });
+        } catch {
+          clearTimeout(guard);
+          finish();
+        }
+      });
+      return;
+    }
+
+    // GamePix
+    if (w.GamePix?.ads?.interstitial) {
+      this.beginAd();
+      try {
+        await Promise.race([
+          w.GamePix.ads.interstitial(),
+          new Promise<void>((resolve) => setTimeout(resolve, 12000)),
+        ]);
+      } catch {
+        // Ignore ad failure.
+      } finally {
+        this.endAd();
+      }
+      return;
+    }
+
+    // GameDistribution
+    if (w.gdsdk?.showAd) {
+      this.beginAd();
+      await new Promise<void>((resolve) => {
+        const guard = setTimeout(() => {
+          this.gdPendingEnd = null;
+          this.endAd();
+          resolve();
+        }, 12000);
+        this.gdPendingEnd = () => {
+          clearTimeout(guard);
+          this.endAd();
+          resolve();
+        };
+        try {
+          void Promise.resolve(w.gdsdk?.showAd?.()).catch(() => {
+            if (this.gdPendingEnd) {
+              const fn = this.gdPendingEnd;
+              this.gdPendingEnd = null;
+              fn();
+            }
+          });
+        } catch {
+          if (this.gdPendingEnd) {
+            const fn = this.gdPendingEnd;
+            this.gdPendingEnd = null;
+            fn();
+          }
+        }
+      });
+      return;
+    }
+
+    // GameMonetize
+    if (w.sdk?.showBanner) {
+      this.beginAd();
+      await new Promise<void>((resolve) => {
+        const guard = setTimeout(() => {
+          this.gdPendingEnd = null;
+          this.endAd();
+          resolve();
+        }, 8000);
+        this.gdPendingEnd = () => {
+          clearTimeout(guard);
+          this.endAd();
+          resolve();
+        };
+        try {
+          void w.sdk?.showBanner?.();
+        } catch {
+          if (this.gdPendingEnd) {
+            const fn = this.gdPendingEnd;
+            this.gdPendingEnd = null;
+            fn();
+          }
+        }
+      });
+      return;
+    }
+
+    // JioGames
+    const jio = w.JioGames ?? w.JioSDK;
     if (jio?.showAd) {
       this.beginAd();
       await new Promise<void>((resolve) => {
@@ -542,17 +900,17 @@ class MultiPortalAdapter implements PlatformAdapter {
     }
   }
 
-  async rewarded(_placement: string): Promise<boolean> {
+  async rewarded(placement: string): Promise<boolean> {
     if (!this.adsEnabled || this.adPlaying) return false;
-    const poki = this.win?.PokiSDK;
-    const crazy = this.win?.CrazyGames?.SDK?.ad;
-    const jio = this.win?.JioGames ?? this.win?.JioSDK;
+    const w = this.win;
+    if (!w) return false;
 
-    if (poki?.rewardedBreak) {
+    // Poki
+    if (w.PokiSDK?.rewardedBreak) {
       this.beginAd();
       try {
         const ok = await Promise.race([
-          poki.rewardedBreak(() => this.onAdStartHook?.()),
+          w.PokiSDK.rewardedBreak(() => this.onAdStartHook?.()),
           new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 20000)),
         ]);
         return Boolean(ok);
@@ -563,7 +921,8 @@ class MultiPortalAdapter implements PlatformAdapter {
       }
     }
 
-    if (crazy?.requestAd) {
+    // CrazyGames
+    if (w.CrazyGames?.SDK?.ad?.requestAd) {
       this.beginAd();
       return new Promise<boolean>((resolve) => {
         let done = false;
@@ -575,7 +934,7 @@ class MultiPortalAdapter implements PlatformAdapter {
         };
         const guard = setTimeout(() => finish(false), 20000);
         try {
-          crazy.requestAd?.('rewarded', {
+          w.CrazyGames?.SDK?.ad?.requestAd?.('rewarded', {
             adStarted: () => this.onAdStartHook?.(),
             adFinished: () => {
               clearTimeout(guard);
@@ -593,6 +952,115 @@ class MultiPortalAdapter implements PlatformAdapter {
       });
     }
 
+    // Playgama Bridge
+    if (w.bridge?.advertisement?.showRewarded) {
+      if (w.bridge.advertisement.isRewardedSupported === false) return false;
+      this.beginAd();
+      let gotReward = false;
+      const evtName =
+        w.bridge.EVENT_NAME?.REWARDED_STATE_CHANGED ?? 'rewarded_state_changed';
+      w.bridge.advertisement.on?.(evtName, (state) => {
+        if (state === 'rewarded') gotReward = true;
+      });
+      try {
+        await Promise.race([
+          w.bridge.advertisement.showRewarded(placement),
+          new Promise<void>((resolve) => setTimeout(resolve, 20000)),
+        ]);
+        return gotReward;
+      } catch {
+        return false;
+      } finally {
+        this.endAd();
+      }
+    }
+
+    // Yandex Games
+    if (this.ysdk?.adv?.showRewardedVideo) {
+      this.beginAd();
+      return new Promise<boolean>((resolve) => {
+        let done = false;
+        let gotReward = false;
+        const finish = (): void => {
+          if (done) return;
+          done = true;
+          this.endAd();
+          resolve(gotReward);
+        };
+        const guard = setTimeout(finish, 20000);
+        try {
+          this.ysdk?.adv?.showRewardedVideo?.({
+            callbacks: {
+              onOpen: () => this.onAdStartHook?.(),
+              onRewarded: () => {
+                gotReward = true;
+              },
+              onClose: () => {
+                clearTimeout(guard);
+                finish();
+              },
+              onError: () => {
+                clearTimeout(guard);
+                gotReward = false;
+                finish();
+              },
+            },
+          });
+        } catch {
+          clearTimeout(guard);
+          finish();
+        }
+      });
+    }
+
+    // GamePix
+    if (w.GamePix?.ads?.reward) {
+      this.beginAd();
+      try {
+        const ok = await Promise.race([
+          w.GamePix.ads.reward(),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 20000)),
+        ]);
+        return Boolean(ok);
+      } catch {
+        return false;
+      } finally {
+        this.endAd();
+      }
+    }
+
+    // GameDistribution
+    if (w.gdsdk?.showAd) {
+      this.beginAd();
+      return new Promise<boolean>((resolve) => {
+        const guard = setTimeout(() => {
+          this.gdPendingEnd = null;
+          this.endAd();
+          resolve(false);
+        }, 20000);
+        this.gdPendingEnd = () => {
+          clearTimeout(guard);
+          this.endAd();
+          resolve(true);
+        };
+        try {
+          void Promise.resolve(w.gdsdk?.showAd?.('rewarded')).catch(() => {
+            clearTimeout(guard);
+            this.gdPendingEnd = null;
+            this.endAd();
+            resolve(false);
+          });
+        } catch {
+          clearTimeout(guard);
+          this.gdPendingEnd = null;
+          this.endAd();
+          resolve(false);
+        }
+      });
+    }
+
+    // JioGames
+    const jio = w.JioGames ?? w.JioSDK;
     if (jio?.showAd) {
       this.beginAd();
       return new Promise<boolean>((resolve) => {
@@ -657,6 +1125,20 @@ class MultiPortalAdapter implements PlatformAdapter {
       this.win?.CrazyGames?.SDK?.data?.setItem?.(STORAGE_KEY, payload);
     } catch {
       // Ignore if CrazyGames Data Module is disabled or unavailable locally.
+    }
+    try {
+      if (this.playgamaReady) {
+        void this.win?.bridge?.storage?.set?.(STORAGE_KEY, payload);
+      }
+    } catch {
+      // Ignore Playgama storage errors.
+    }
+    try {
+      if (this.yandexPlayer?.setData) {
+        void this.yandexPlayer.setData({ [STORAGE_KEY]: payload }, true);
+      }
+    } catch {
+      // Ignore Yandex cloud save errors.
     }
   }
 
