@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#101418" />
+    <meta
+      name="description"
+      content="Scrap Titan — Industrial 2D physics merge game with active Pull/Push Magnet, Overdrive combos, Titan blueprints, and endless scaling waves."
+    />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <title>Scrap Titan</title>
+    <style>
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 50% 25%, #1d252e 0%, #0e1217 65%, #07090c 100%);
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        font-family: "Trebuchet MS", "Arial Black", system-ui, -apple-system, sans-serif;
+      }
+
+      #game-container {
+        width: 100vw;
+        height: 100vh;
+        height: 100dvh;
+        position: relative;
+        overflow: hidden;
+      }
+
+      #game-container canvas {
+        display: block;
+        touch-action: none;
+        box-shadow:
+          0 0 0 2px rgba(255, 166, 48, 0.14),
+          0 24px 80px rgba(0, 0, 0, 0.72);
+      }
+    </style>
+    <script type="module" crossorigin src="./assets/index-C86v0a38.js"></script>
+  </head>
+  <body>
+    <div id="game-container"></div>
+    <script>
+      // Prevent host portal webpage mouse-wheel scrolling & browser context menus (Poki / Yandex / JioGames QA).
+      // Arrow/Space/Backspace scroll-locking is handled inside Phaser capture AFTER key queuing.
+      window.addEventListener(
+        'wheel',
+        function (ev) {
+          ev.preventDefault();
+        },
+        { passive: false }
+      );
+      window.addEventListener('contextmenu', function (ev) {
+        ev.preventDefault();
+      });
+    </script>
+    <!-- Portal Integration: Before uploading to Poki.com or JioGames, insert the portal SDK <script> tag here. -->
+  </body>
+</html>
