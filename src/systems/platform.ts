@@ -3,6 +3,7 @@
  * - Poki.com (`window.PokiSDK`)
  * - CrazyGames (`window.CrazyGames.SDK` v3 + Data Module + muteAudio)
  * - Playgama (`window.bridge` v2 + Storage + Events)
+ * - YouTube Playables (`window.ytgame` v1 + firstFrameReady/gameReady + saveData/loadData + audio/pause)
  * - Yandex Games (`window.YaGames` v2 + LoadingAPI + GameplayAPI + Player Data)
  * - GamePix (`window.GamePix` v3 + manual lifecycle + ads + pause/resume)
  * - GameDistribution (`window.gdsdk`) & GameMonetize (`window.sdk`)
@@ -191,11 +192,31 @@ interface JioGamesGlobal {
   ) => void;
 }
 
+interface YouTubePlayablesGlobal {
+  IN_PLAYABLES_ENV?: boolean;
+  game?: {
+    firstFrameReady?: () => void;
+    gameReady?: () => void;
+    saveData?: (data: string) => Promise<void>;
+    loadData?: () => Promise<string>;
+  };
+  system?: {
+    isAudioEnabled?: () => boolean;
+    onAudioEnabledChange?: (cb: (isAudioEnabled: boolean) => void) => () => void;
+    onPause?: (cb: () => void) => () => void;
+    onResume?: (cb: () => void) => () => void;
+  };
+  engagement?: {
+    sendScore?: (score: { value: number }) => Promise<void>;
+  };
+}
+
 interface PortalWindow extends Window {
   __PORTAL_NO_ADS__?: boolean;
   PokiSDK?: PokiSDKGlobal;
   CrazyGames?: { SDK?: CrazyGamesSDKGlobal };
   bridge?: PlaygamaBridgeGlobal;
+  ytgame?: YouTubePlayablesGlobal;
   YaGames?: YaGamesGlobal;
   GamePix?: GamePixGlobal;
   gdsdk?: GDSDKGlobal;
@@ -208,6 +229,7 @@ export type PortalBackend =
   | 'poki'
   | 'crazygames'
   | 'playgama'
+  | 'youtube'
   | 'yandex'
   | 'gamepix'
   | 'gamedistribution'
@@ -365,6 +387,8 @@ class MultiPortalAdapter implements PlatformAdapter {
   private hasSignaledLoaded = false;
   private crazySdkReady = false;
   private playgamaReady = false;
+  private ytFirstFrameSent = false;
+  private ytLoadCompleted = false;
   private ysdk: YandexSDKInstance | null = null;
   private yandexPlayer: YandexPlayer | null = null;
   private adPlaying = false;
@@ -394,6 +418,7 @@ class MultiPortalAdapter implements PlatformAdapter {
     if (w?.PokiSDK) return 'poki';
     if (w?.CrazyGames?.SDK) return 'crazygames';
     if (w?.bridge) return 'playgama';
+    if (w?.ytgame?.game) return 'youtube';
     if (w?.YaGames) return 'yandex';
     if (w?.GamePix) return 'gamepix';
     if (w?.gdsdk) return 'gamedistribution';
@@ -534,7 +559,49 @@ class MultiPortalAdapter implements PlatformAdapter {
           });
       }
 
-      // 4. Yandex Games SDK v2
+      // 4. YouTube Playables SDK v1
+      if (w.ytgame?.game) {
+        if (w.ytgame.system?.isAudioEnabled && !w.ytgame.system.isAudioEnabled()) {
+          this.platformMuted = true;
+          this.onMuteHook?.(true);
+        }
+        w.ytgame.system?.onAudioEnabledChange?.((isAudioEnabled) => {
+          const mute = !isAudioEnabled;
+          this.platformMuted = mute;
+          this.onMuteHook?.(mute);
+        });
+        w.ytgame.system?.onPause?.(() => this.onPauseHook?.(true));
+        w.ytgame.system?.onResume?.(() => this.onPauseHook?.(false));
+
+        const signalFirstFrame = (): void => {
+          if (this.ytFirstFrameSent) return;
+          this.ytFirstFrameSent = true;
+          w.ytgame?.game?.firstFrameReady?.();
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(signalFirstFrame);
+        } else {
+          signalFirstFrame();
+        }
+
+        if (w.ytgame.game.loadData) {
+          void w.ytgame.game
+            .loadData()
+            .then((raw) => {
+              this.ytLoadCompleted = true;
+              if (typeof raw === 'string' && raw.length > 0) {
+                this.deliverCloudSave(JSON.parse(raw));
+              }
+            })
+            .catch(() => {
+              this.ytLoadCompleted = true;
+            });
+        } else {
+          this.ytLoadCompleted = true;
+        }
+      }
+
+      // 5. Yandex Games SDK v2
       if (w.YaGames?.init) {
         void w.YaGames.init()
           .then(async (ysdk) => {
@@ -624,6 +691,13 @@ class MultiPortalAdapter implements PlatformAdapter {
       }
       if (this.playgamaReady) {
         void this.win?.bridge?.platform?.sendMessage?.('game_ready');
+      }
+      if (this.win?.ytgame?.game) {
+        if (!this.ytFirstFrameSent) {
+          this.ytFirstFrameSent = true;
+          this.win.ytgame.game.firstFrameReady?.();
+        }
+        this.win.ytgame.game.gameReady?.();
       }
       this.ysdk?.features?.LoadingAPI?.ready?.();
       if (this.win?.GamePix?.lifecycle) {
@@ -1097,6 +1171,7 @@ class MultiPortalAdapter implements PlatformAdapter {
   postScore(score: number): void {
     const clean = Math.max(0, Math.floor(score));
     try {
+      void this.win?.ytgame?.engagement?.sendScore?.({ value: clean });
       const jio = this.win?.JioGames ?? this.win?.JioSDK;
       jio?.postScore?.(clean);
     } catch {
@@ -1132,6 +1207,15 @@ class MultiPortalAdapter implements PlatformAdapter {
       }
     } catch {
       // Ignore Playgama storage errors.
+    }
+    try {
+      if (this.ytLoadCompleted && this.win?.ytgame?.game?.saveData && payload.length < 1_500_000) {
+        void this.win.ytgame.game.saveData(payload).catch(() => {
+          // Ignore YouTube cloud save errors locally.
+        });
+      }
+    } catch {
+      // Ignore YouTube cloud save errors.
     }
     try {
       if (this.yandexPlayer?.setData) {

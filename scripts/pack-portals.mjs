@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
  * Multi-portal release packager for Scrap Titan:
  * Builds clean root-level ZIPs and extracted folders from `dist/` for:
  * - Playgama (`scrap-titan-playgama.zip` + `playgama-bridge-config.json`)
+ * - YouTube Playables (`scrap-titan-youtube.zip`)
  * - Yandex Games (`scrap-titan-yandex.zip`)
  * - Poki.com (`scrap-titan-poki.zip`)
  * - CrazyGames Basic Launch (`scrap-titan-crazygames-basic.zip`) & Full Launch (`scrap-titan-crazygames.zip`)
@@ -98,6 +99,14 @@ if (target === 'playgama' || target === 'all') {
     'scrap-titan-playgama.zip',
     '    <script src="https://bridge.playgama.com/v2/stable/playgama-bridge.js"></script>',
     { 'playgama-bridge-config.json': playgamaConfig }
+  );
+}
+
+if (target === 'youtube' || target === 'all') {
+  packVariant(
+    'dist-youtube',
+    'scrap-titan-youtube.zip',
+    '    <script>window.__PORTAL_NO_ADS__ = true;</script>\n    <script src="https://www.youtube.com/game_api/v1"></script>'
   );
 }
 
