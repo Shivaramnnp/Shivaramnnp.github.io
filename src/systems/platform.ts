@@ -112,9 +112,12 @@ interface PlaygamaBridgeGlobal {
   advertisement?: {
     isInterstitialSupported?: boolean;
     isRewardedSupported?: boolean;
-    showInterstitial?: (placement?: string) => Promise<void>;
-    showRewarded?: (placement?: string) => Promise<void>;
+    interstitialState?: string;
+    rewardedState?: string;
+    showInterstitial?: (placement?: string) => Promise<void> | void;
+    showRewarded?: (placement?: string) => Promise<void> | void;
     on?: (eventName: string, cb: (state: string) => void) => void;
+    off?: (eventName: string, cb: (state: string) => void) => void;
   };
   storage?: {
     get?: (keys: string[]) => Promise<(string | null)[]>;
@@ -387,6 +390,13 @@ class MultiPortalAdapter implements PlatformAdapter {
   private hasSignaledLoaded = false;
   private crazySdkReady = false;
   private playgamaReady = false;
+  private playgamaInitPromise: Promise<void> | null = null;
+  private playgamaAdListenersBound = false;
+  private playgamaInterstitialDone: (() => void) | null = null;
+  private playgamaInterstitialProgress: (() => void) | null = null;
+  private playgamaRewardedDone: ((granted: boolean) => void) | null = null;
+  private playgamaRewardedProgress: (() => void) | null = null;
+  private playgamaRewardedGranted = false;
   private ytFirstFrameSent = false;
   private ytLoadCompleted = false;
   private ysdk: YandexSDKInstance | null = null;
@@ -521,10 +531,11 @@ class MultiPortalAdapter implements PlatformAdapter {
 
       // 3. Playgama Bridge v2 SDK
       if (w.bridge?.initialize) {
-        void w.bridge
+        this.playgamaInitPromise = w.bridge
           .initialize()
           .then(() => {
             this.playgamaReady = true;
+            this.bindPlaygamaAdListeners(w);
             if (this.hasSignaledLoaded) {
               void w.bridge?.platform?.sendMessage?.('game_ready');
             }
@@ -740,6 +751,49 @@ class MultiPortalAdapter implements PlatformAdapter {
     }
   }
 
+  private bindPlaygamaAdListeners(w: PortalWindow): void {
+    if (this.playgamaAdListenersBound || !w.bridge?.advertisement?.on) return;
+    this.playgamaAdListenersBound = true;
+
+    const interEvt =
+      w.bridge.EVENT_NAME?.INTERSTITIAL_STATE_CHANGED ?? 'interstitial_state_changed';
+    const rewEvt =
+      w.bridge.EVENT_NAME?.REWARDED_STATE_CHANGED ?? 'rewarded_state_changed';
+
+    w.bridge.advertisement.on(interEvt, (state) => {
+      if (state === 'loading' || state === 'opened') {
+        this.playgamaInterstitialProgress?.();
+        if (state === 'opened') {
+          this.onAdStartHook?.();
+        }
+      } else if (state === 'closed' || state === 'failed') {
+        const done = this.playgamaInterstitialDone;
+        this.playgamaInterstitialDone = null;
+        this.playgamaInterstitialProgress = null;
+        done?.();
+      }
+    });
+
+    w.bridge.advertisement.on(rewEvt, (state) => {
+      if (state === 'loading' || state === 'opened' || state === 'rewarded') {
+        this.playgamaRewardedProgress?.();
+        if (state === 'opened') {
+          this.onAdStartHook?.();
+        }
+        if (state === 'rewarded') {
+          this.playgamaRewardedGranted = true;
+        }
+      } else if (state === 'closed' || state === 'failed') {
+        const granted = this.playgamaRewardedGranted;
+        this.playgamaRewardedGranted = false;
+        const done = this.playgamaRewardedDone;
+        this.playgamaRewardedDone = null;
+        this.playgamaRewardedProgress = null;
+        done?.(granted);
+      }
+    });
+  }
+
   private beginAd(): void {
     if (this.adPlaying) return;
     this.gameplayStop();
@@ -816,18 +870,53 @@ class MultiPortalAdapter implements PlatformAdapter {
 
     // Playgama Bridge
     if (w.bridge?.advertisement?.showInterstitial) {
+      if (!this.playgamaReady && this.playgamaInitPromise) {
+        await Promise.race([
+          this.playgamaInitPromise,
+          new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+        ]);
+      }
+      this.bindPlaygamaAdListeners(w);
       if (w.bridge.advertisement.isInterstitialSupported === false) return;
       this.beginAd();
-      try {
-        await Promise.race([
-          w.bridge.advertisement.showInterstitial('between_runs'),
-          new Promise<void>((resolve) => setTimeout(resolve, 12000)),
-        ]);
-      } catch {
-        // Ignore ad error or adblock.
-      } finally {
-        this.endAd();
-      }
+      await new Promise<void>((resolve) => {
+        let done = false;
+        let sawProgress = false;
+        const finish = (): void => {
+          if (done) return;
+          done = true;
+          clearTimeout(cooldownGuard);
+          clearTimeout(maxGuard);
+          if (this.playgamaInterstitialDone === finish) {
+            this.playgamaInterstitialDone = null;
+            this.playgamaInterstitialProgress = null;
+          }
+          this.endAd();
+          resolve();
+        };
+        const cooldownGuard = setTimeout(() => {
+          const st = w.bridge?.advertisement?.interstitialState;
+          if (!sawProgress && st !== 'loading' && st !== 'opened') {
+            finish();
+          }
+        }, 1600);
+        const maxGuard = setTimeout(finish, 35000);
+        this.playgamaInterstitialProgress = () => {
+          sawProgress = true;
+          clearTimeout(cooldownGuard);
+        };
+        this.playgamaInterstitialDone = finish;
+        try {
+          const maybePromise = w.bridge?.advertisement?.showInterstitial?.('between_runs');
+          if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
+            void (maybePromise as Promise<void>).catch(() => {
+              finish();
+            });
+          }
+        } catch {
+          finish();
+        }
+      });
       return;
     }
 
@@ -1028,25 +1117,55 @@ class MultiPortalAdapter implements PlatformAdapter {
 
     // Playgama Bridge
     if (w.bridge?.advertisement?.showRewarded) {
+      if (!this.playgamaReady && this.playgamaInitPromise) {
+        await Promise.race([
+          this.playgamaInitPromise,
+          new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+        ]);
+      }
+      this.bindPlaygamaAdListeners(w);
       if (w.bridge.advertisement.isRewardedSupported === false) return false;
       this.beginAd();
-      let gotReward = false;
-      const evtName =
-        w.bridge.EVENT_NAME?.REWARDED_STATE_CHANGED ?? 'rewarded_state_changed';
-      w.bridge.advertisement.on?.(evtName, (state) => {
-        if (state === 'rewarded') gotReward = true;
+      return new Promise<boolean>((resolve) => {
+        let done = false;
+        let sawProgress = false;
+        const finish = (granted: boolean): void => {
+          if (done) return;
+          done = true;
+          clearTimeout(startGuard);
+          clearTimeout(maxGuard);
+          if (this.playgamaRewardedDone === finish) {
+            this.playgamaRewardedDone = null;
+            this.playgamaRewardedProgress = null;
+          }
+          this.playgamaRewardedGranted = false;
+          this.endAd();
+          resolve(granted);
+        };
+        const startGuard = setTimeout(() => {
+          const st = w.bridge?.advertisement?.rewardedState;
+          if (!sawProgress && st !== 'loading' && st !== 'opened' && st !== 'rewarded') {
+            finish(false);
+          }
+        }, 4000);
+        const maxGuard = setTimeout(() => finish(this.playgamaRewardedGranted), 45000);
+        this.playgamaRewardedGranted = false;
+        this.playgamaRewardedProgress = () => {
+          sawProgress = true;
+          clearTimeout(startGuard);
+        };
+        this.playgamaRewardedDone = finish;
+        try {
+          const maybePromise = w.bridge?.advertisement?.showRewarded?.(placement);
+          if (maybePromise && typeof (maybePromise as Promise<void>).catch === 'function') {
+            void (maybePromise as Promise<void>).catch(() => {
+              finish(false);
+            });
+          }
+        } catch {
+          finish(false);
+        }
       });
-      try {
-        await Promise.race([
-          w.bridge.advertisement.showRewarded(placement),
-          new Promise<void>((resolve) => setTimeout(resolve, 20000)),
-        ]);
-        return gotReward;
-      } catch {
-        return false;
-      } finally {
-        this.endAd();
-      }
     }
 
     // Yandex Games

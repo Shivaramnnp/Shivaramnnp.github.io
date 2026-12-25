@@ -87,6 +87,8 @@ if (target === 'playgama' || target === 'all') {
           placements: [{ id: 'between_runs' }],
         },
         rewarded: {
+          preloadOnStart: 'clear_top_third',
+          placementFallback: 'clear_top_third',
           placements: [{ id: 'clear_top_third' }, { id: 'bonus_scrap' }],
         },
       },

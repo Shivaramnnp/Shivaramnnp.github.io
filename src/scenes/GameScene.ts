@@ -4244,6 +4244,22 @@ export class GameScene extends Phaser.Scene {
     if (t >= dur) {
       og.clear();
       this.wakeBanner.setVisible(false);
+      if (platform.adsEnabled) {
+        const gen = this.runGeneration;
+        this.gameState = 'paused';
+        this.cancelActivePointer();
+        void platform.midgame().finally(() => {
+          if (!this.scene.isActive() || gen !== this.runGeneration) return;
+          if (this.gameState === 'paused' && !this.pauseModal) {
+            this.uiBlockTimerMs = 200;
+            this.gameState = 'playing';
+            this.clawCooldownMs = 0;
+            this.refreshClawSprite();
+            if (this.hasStartedGameplay) platform.gameplayStart();
+          }
+        });
+        return;
+      }
       this.gameState = 'playing';
       this.clawCooldownMs = 0;
       this.refreshClawSprite();
