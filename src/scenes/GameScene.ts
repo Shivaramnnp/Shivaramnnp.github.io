@@ -194,6 +194,7 @@ export class GameScene extends Phaser.Scene {
 
   // Portal QA lifecycle, Daily Seeded Challenge, Hold crate & Overdrive state
   private hasStartedGameplay = false;
+  private pausedByPlatform = false;
   private runMode: RunMode = 'campaign';
   private dailyDateKey = getTodayDateKey();
   private rng: () => number = Math.random;
@@ -408,12 +409,19 @@ export class GameScene extends Phaser.Scene {
     platform.registerPauseHook((paused) => {
       if (paused) {
         this.audio.setPlatformMuted(true);
+        this.updateMuteLabel();
         if (this.gameState === 'playing' && !platform.isAdPlaying) {
+          this.pausedByPlatform = true;
           this.openPauseModal();
         }
       } else {
         this.audio.setPlatformMuted(platform.isPlatformMuted);
         this.updateMuteLabel();
+        if (this.pausedByPlatform) {
+          this.pausedByPlatform = false;
+          if (this.guideModal) this.closePartsGuideModal();
+          if (this.gameState === 'paused') this.closePauseModal();
+        }
       }
     });
     platform.registerCloudDataHook((cloud) => {
@@ -5757,6 +5765,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private closePauseModal(): void {
+    this.pausedByPlatform = false;
     if (this.pauseModal) {
       this.pauseModal.destroy();
       this.pauseModal = null;
@@ -5994,6 +6003,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private restartRun(mode: RunMode = this.runMode): void {
+    this.pausedByPlatform = false;
     this.runGeneration += 1;
     this.clearScheduledFX();
     this.cancelActivePointer();
