@@ -1133,6 +1133,31 @@ class MultiPortalAdapter implements PlatformAdapter {
       });
     }
 
+    // GameMonetize
+    if (w.sdk?.showBanner) {
+      this.beginAd();
+      return new Promise<boolean>((resolve) => {
+        const guard = setTimeout(() => {
+          this.gdPendingEnd = null;
+          this.endAd();
+          resolve(false);
+        }, 20000);
+        this.gdPendingEnd = () => {
+          clearTimeout(guard);
+          this.endAd();
+          resolve(true);
+        };
+        try {
+          void w.sdk?.showBanner?.();
+        } catch {
+          clearTimeout(guard);
+          this.gdPendingEnd = null;
+          this.endAd();
+          resolve(false);
+        }
+      });
+    }
+
     // JioGames
     const jio = w.JioGames ?? w.JioSDK;
     if (jio?.showAd) {
