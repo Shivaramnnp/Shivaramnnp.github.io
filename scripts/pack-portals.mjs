@@ -144,19 +144,25 @@ if (target === 'gamemonetize' || target === 'all') {
   const gmTag = `    <script type="text/javascript">
       window.SDK_OPTIONS = {
         gameId: "az2aa78fjrkacmuu5hdn6wbiigoq32ku",
-        onEvent: function(ev) {
-          switch (ev.name) {
+        onEvent: function(a) {
+          switch (a.name) {
             case "SDK_GAME_PAUSE":
               window.dispatchEvent(new Event("portal_sdk_pause"));
               break;
             case "SDK_GAME_START":
               window.dispatchEvent(new Event("portal_sdk_resume"));
               break;
+            case "SDK_READY":
+              window.dispatchEvent(new Event("portal_sdk_ready"));
+              break;
           }
         }
       };
-    </script>
-    <script id="gamemonetize-sdk" src="https://api.gamemonetize.com/sdk.js"></script>`;
+      (function (a, b, c) {
+        var d = a.getElementsByTagName(b)[0];
+        a.getElementById(c) || (a = a.createElement(b), a.id = c, a.src = "https://api.gamemonetize.com/sdk.js", d.parentNode.insertBefore(a, d));
+      })(document, "script", "gamemonetize-sdk");
+    </script>`;
   packVariant('dist-gamemonetize', 'scrap-titan-gamemonetize.zip', gmTag);
 }
 

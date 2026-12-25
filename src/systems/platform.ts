@@ -922,7 +922,7 @@ class MultiPortalAdapter implements PlatformAdapter {
           this.gdPendingEnd = null;
           this.endAd();
           resolve();
-        }, 8000);
+        }, 35000);
         this.gdPendingEnd = () => {
           clearTimeout(guard);
           this.endAd();
@@ -1141,7 +1141,7 @@ class MultiPortalAdapter implements PlatformAdapter {
           this.gdPendingEnd = null;
           this.endAd();
           resolve(false);
-        }, 20000);
+        }, 35000);
         this.gdPendingEnd = () => {
           clearTimeout(guard);
           this.endAd();
