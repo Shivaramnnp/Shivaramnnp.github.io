@@ -52,10 +52,68 @@
           0 0 0 2px rgba(255, 166, 48, 0.14),
           0 24px 80px rgba(0, 0, 0, 0.72);
       }
+
+      #boot-splash {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        background: radial-gradient(circle at 50% 35%, #162330 0%, #0b1015 72%);
+        color: #8ef5ff;
+        z-index: 10;
+        pointer-events: none;
+        transition: opacity 0.18s ease-out;
+      }
+
+      #boot-splash .boot-title {
+        font-size: 28px;
+        font-weight: 900;
+        letter-spacing: 0.1em;
+        color: #ffe08a;
+        text-shadow: 0 3px 0 #1f1406, 0 0 20px rgba(45, 230, 255, 0.3);
+      }
+
+      #boot-splash .boot-bar {
+        width: 170px;
+        height: 8px;
+        border-radius: 999px;
+        background: #0d161f;
+        border: 1px solid #2b4c5e;
+        overflow: hidden;
+      }
+
+      #boot-splash .boot-fill {
+        width: 45%;
+        height: 100%;
+        background: linear-gradient(90deg, #2ad6f0, #8cfaff);
+        border-radius: 999px;
+        animation: bootSlide 0.9s ease-in-out infinite alternate;
+      }
+
+      #boot-splash .boot-sub {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        color: #79b8c7;
+      }
+
+      @keyframes bootSlide {
+        from { transform: translateX(-10%); }
+        to { transform: translateX(135%); }
+      }
     </style>
   </head>
   <body>
-    <div id="game-container"></div>
+    <div id="game-container">
+      <div id="boot-splash" aria-hidden="true">
+        <div class="boot-title">SCRAP TITAN</div>
+        <div class="boot-bar"><div class="boot-fill"></div></div>
+        <div class="boot-sub">INITIALIZING FOUNDRY</div>
+      </div>
+    </div>
     <script>
       // Prevent host portal webpage mouse-wheel scrolling & browser context menus (Poki / Yandex / JioGames QA).
       // Arrow/Space/Backspace scroll-locking is handled inside Phaser capture AFTER key queuing.

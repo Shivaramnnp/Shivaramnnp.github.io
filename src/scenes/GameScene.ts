@@ -180,9 +180,11 @@ export class GameScene extends Phaser.Scene {
   private nextQueue: number[] = [];
   private isAimingClaw = false;
   private activePointerId: number | null = null;
+  private pendingMagnetPart: ScrapPart | null = null;
+  private pendingMagnetDownX = 0;
+  private pendingMagnetDownY = 0;
+  private pendingMagnetStartMs = 0;
   private uiBlockTimerMs = 0;
-  private lastBinTapTimeMs = -99999;
-  private lastBinTapPartId: number | null = null;
   private runGeneration = 0;
   private outOfDropsWaitMs = 0;
   private activeGoalFX: Phaser.GameObjects.GameObject[] = [];
@@ -195,6 +197,9 @@ export class GameScene extends Phaser.Scene {
   // Portal QA lifecycle, Daily Seeded Challenge, Hold crate & Overdrive state
   private hasStartedGameplay = false;
   private pausedByPlatform = false;
+  private sentFirstDropEvent = false;
+  private sentFirstMergeEvent = false;
+  private sentFirstMagnetEvent = false;
   private runMode: RunMode = 'campaign';
   private dailyDateKey = getTodayDateKey();
   private rng: () => number = Math.random;
@@ -303,6 +308,7 @@ export class GameScene extends Phaser.Scene {
   private magnetCardGfx!: Phaser.GameObjects.Graphics;
   private polarityBtnGfx!: Phaser.GameObjects.Graphics;
   private polarityBtnText!: Phaser.GameObjects.Text;
+  private magnetBoostBtn!: Phaser.GameObjects.Container;
   private shakeBadgeText!: Phaser.GameObjects.Text;
   private shakeBtnGfx!: Phaser.GameObjects.Graphics;
   private laserBadgeText!: Phaser.GameObjects.Text;
@@ -377,6 +383,7 @@ export class GameScene extends Phaser.Scene {
     this.overdriveTimerMs = 0;
     this.tutorialStep = this.saveData.tutorialDone ? 4 : 0;
     this.loadTitan(this.titanIndex, false);
+    this.seedOpeningParts();
     this.resetDropQueue();
     this.drawHoldPod();
     this.drawOverdriveBar();
@@ -384,6 +391,7 @@ export class GameScene extends Phaser.Scene {
     this.updateHUD();
     this.updateToolButtons();
     this.drawMagnetGauge();
+    this.checkDailyReturnBonus();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.cleanup();
@@ -431,8 +439,65 @@ export class GameScene extends Phaser.Scene {
       this.audio.setPlatformMuted(true);
       this.updateMuteLabel();
     }
+    this.dismissBootSplash();
     platform.loadingFinished();
     // Portal QA compliance: defer platform.gameplayStart() until the first player input.
+  }
+
+  private dismissBootSplash(): void {
+    if (typeof document === 'undefined') return;
+    const splash = document.getElementById('boot-splash');
+    if (!splash) return;
+    splash.style.opacity = '0';
+    window.setTimeout(() => splash.remove(), 220);
+  }
+
+  private checkDailyReturnBonus(): void {
+    const today = getTodayDateKey();
+    const prev = this.saveData.lastDailyBonusDate;
+    if (prev === today) return;
+
+    if (!prev) {
+      this.saveData.lastDailyBonusDate = today;
+      this.saveData.dailyStreak = Math.max(1, this.saveData.dailyStreak);
+      platform.save(this.saveData);
+      return;
+    }
+
+    // Returning player on a subsequent calendar day: reward without blocking instant drop!
+    const prevDate = new Date(
+      Number(prev.slice(0, 4)),
+      Number(prev.slice(4, 6)) - 1,
+      Number(prev.slice(6, 8))
+    );
+    const todayDate = new Date(
+      Number(today.slice(0, 4)),
+      Number(today.slice(4, 6)) - 1,
+      Number(today.slice(6, 8))
+    );
+    const diffDays = Math.round((todayDate.getTime() - prevDate.getTime()) / 86_400_000);
+    const nextStreak = diffDays === 1 ? Math.min(30, this.saveData.dailyStreak + 1) : 1;
+
+    this.saveData.lastDailyBonusDate = today;
+    this.saveData.dailyStreak = nextStreak;
+    const bonusScrap = 50 + Math.min(50, (nextStreak - 1) * 10);
+    this.saveData.scrap += bonusScrap;
+    this.saveData.tools.shake += 1;
+    platform.save(this.saveData);
+    platform.trackEvent('daily_return_bonus', { streak: nextStreak, scrap: bonusScrap });
+    this.updateHUD();
+    this.updateToolButtons();
+
+    this.time.delayedCall(450, () => {
+      if (!this.scene.isActive()) return;
+      this.showFloatingTip(
+        GAME_WIDTH / 2,
+        BIN_GEOMETRY.top + 86,
+        `DAY ${nextStreak} BONUS! +${bonusScrap} SCRAP & +1 SHAKE`,
+        '#ffe585',
+        0x2ad6f0
+      );
+    });
   }
 
   private mergeCloudSaveData(cloud: SaveData): void {
@@ -502,6 +567,11 @@ export class GameScene extends Phaser.Scene {
     if (this.gameState !== 'playing' && this.gameState !== 'waking') return;
     this.hasStartedGameplay = true;
     platform.gameplayStart();
+    platform.reportPlatformEvent('level_started');
+    platform.trackEvent('run_started', {
+      mode: this.runMode,
+      daily_streak: this.saveData.dailyStreak,
+    });
   }
 
   private cleanup(): void {
@@ -553,6 +623,7 @@ export class GameScene extends Phaser.Scene {
   private cancelActivePointer(): void {
     this.activePointerId = null;
     this.isAimingClaw = false;
+    this.pendingMagnetPart = null;
     if (this.magnetPart) {
       this.releaseMagnetHold();
     }
@@ -2183,6 +2254,47 @@ export class GameScene extends Phaser.Scene {
       })
       .setOrigin(1, 0.5);
 
+    this.magnetBoostBtn = this.add.container(76, 22);
+    const mbGfx = this.add.graphics();
+    mbGfx.fillStyle(0x134a3c, 1);
+    mbGfx.fillRoundedRect(-32, -8.5, 64, 17, 8.5);
+    mbGfx.lineStyle(1.4, 0x3bf2a8, 0.95);
+    mbGfx.strokeRoundedRect(-32, -8.5, 64, 17, 8.5);
+    const mbTxt = this.add
+      .text(0, 0, '+MAX (AD)', {
+        fontFamily: FONT_MONO,
+        fontSize: '7.5px',
+        fontStyle: 'bold',
+        color: '#b8ffdf',
+      })
+      .setOrigin(0.5);
+    this.magnetBoostBtn.add([mbGfx, mbTxt]);
+    this.magnetBoostBtn
+      .setSize(68, 22)
+      .setVisible(false)
+      .setInteractive({ useHandCursor: true })
+      .on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        pointer.event?.stopPropagation();
+        if (this.gameState !== 'playing' || platform.isAdPlaying) return;
+        this.audio.unlock();
+        void (async () => {
+          const ok = await platform.rewarded('magnet_boost');
+          if (!this.scene.isActive() || !ok) return;
+          this.magnetBattery = this.magnetMaxBattery;
+          this.magnetLowBeeped = false;
+          this.activateOverdrive();
+          this.drawMagnetGauge();
+          this.audio.playUpgrade();
+          platform.trackEvent('supply_ad_used', { placement: 'magnet_boost' });
+          this.showFloatingTip(
+            GAME_WIDTH / 2,
+            BIN_GEOMETRY.bottom - 60,
+            'MAX MAGNET + 2× OVERDRIVE!',
+            '#7efce0'
+          );
+        })();
+      });
+
     magContainer.add([
       this.magnetCardGfx,
       this.magnetBarGfx,
@@ -2190,6 +2302,7 @@ export class GameScene extends Phaser.Scene {
       this.magnetCapText,
       polarityBtn,
       this.magnetPctText,
+      this.magnetBoostBtn,
     ]);
 
     // 2. Shake Tool Button
@@ -2384,52 +2497,109 @@ export class GameScene extends Phaser.Scene {
         : isRepel
           ? 'Pushing scrap away'
           : 'Pulling matches'
-      : isOver
-        ? 'OVERCHARGE READY (65%+)'
-        : this.magnetBattery < this.magnetMaxBattery
-          ? 'Recharging… • Q: Pull/Push'
-          : 'Hold part • Q: Pull/Push';
+      : this.magnetBoostBtn?.visible
+        ? 'LOW BATTERY!'
+        : isOver
+          ? 'OVERCHARGE READY (65%+)'
+          : this.magnetBattery < this.magnetMaxBattery
+            ? 'Recharging… • Q: Pull/Push'
+            : 'Hold part • Q: Pull/Push';
+    if (this.magnetBoostBtn) {
+      const showBoost = platform.adsEnabled && !active && ratio < 0.28;
+      this.magnetBoostBtn.setVisible(showBoost);
+    }
     this.magnetCapText.setText(statusStr);
     this.magnetCapText.setColor(
-      active ? (isRepel ? '#ffb18a' : '#80fbff') : isOver ? '#ffdf85' : '#7eb6c4'
+      active
+        ? isRepel
+          ? '#ffb18a'
+          : '#80fbff'
+        : this.magnetBoostBtn?.visible
+          ? '#ff9d70'
+          : isOver
+            ? '#ffdf85'
+            : '#7eb6c4'
     );
   }
 
   private updateToolButtons(): void {
     const shakeCharges = this.saveData.tools.shake;
-    const canAffordShake = shakeCharges > 0 || this.saveData.scrap >= TOOL_COSTS.shakeScrap;
+    const shakeWithScrap = this.saveData.scrap >= TOOL_COSTS.shakeScrap;
+    const shakeAdAvailable = shakeCharges <= 0 && !shakeWithScrap && platform.adsEnabled;
+    const canUseShake = shakeCharges > 0 || shakeWithScrap || shakeAdAvailable;
     const sg = this.shakeBtnGfx;
     sg.clear();
-    sg.fillStyle(canAffordShake ? 0x2b2318 : 0x1a1a1d, 1);
+    sg.fillStyle(shakeAdAvailable ? 0x16332a : canUseShake ? 0x2b2318 : 0x1a1a1d, 1);
     sg.fillRoundedRect(-62, -36, 124, 72, 12);
-    sg.lineStyle(2.5, canAffordShake ? 0xe0a136 : 0x45454a, 1);
+    sg.lineStyle(2.5, shakeAdAvailable ? 0x3bf2a8 : canUseShake ? 0xe0a136 : 0x45454a, 1);
     sg.strokeRoundedRect(-62, -36, 124, 72, 12);
     this.shakeBadgeText.setText(
-      shakeCharges > 0 ? `x${shakeCharges}` : `${TOOL_COSTS.shakeScrap} SCRAP`
+      shakeCharges > 0
+        ? `x${shakeCharges}`
+        : shakeAdAvailable
+          ? 'FREE +2 (AD)'
+          : `${TOOL_COSTS.shakeScrap} SCRAP`
     );
     this.shakeBadgeText.setColor(
-      shakeCharges > 0 ? '#ffd778' : canAffordShake ? '#ffe79c' : '#7a7a80'
+      shakeCharges > 0
+        ? '#ffd778'
+        : shakeAdAvailable
+          ? '#8efce0'
+          : shakeWithScrap
+            ? '#ffe79c'
+            : '#7a7a80'
     );
 
     const laserCharges = this.saveData.tools.laser;
-    const canAffordLaser = laserCharges > 0 || this.saveData.scrap >= TOOL_COSTS.laserScrap;
+    const laserWithScrap = this.saveData.scrap >= TOOL_COSTS.laserScrap;
+    const laserAdAvailable = laserCharges <= 0 && !laserWithScrap && platform.adsEnabled;
+    const canUseLaser = laserCharges > 0 || laserWithScrap || laserAdAvailable;
     const lg = this.laserBtnGfx;
     lg.clear();
-    lg.fillStyle(this.laserMode ? 0x52171b : canAffordLaser ? 0x2b181b : 0x1a1a1d, 1);
+    lg.fillStyle(
+      this.laserMode
+        ? 0x52171b
+        : laserAdAvailable
+          ? 0x16332a
+          : canUseLaser
+            ? 0x2b181b
+            : 0x1a1a1d,
+      1
+    );
     lg.fillRoundedRect(-60, -36, 120, 72, 12);
     lg.lineStyle(
       this.laserMode ? 3.5 : 2.5,
-      this.laserMode ? 0xff4d5a : canAffordLaser ? 0xd94848 : 0x45454a,
+      this.laserMode
+        ? 0xff4d5a
+        : laserAdAvailable
+          ? 0x3bf2a8
+          : canUseLaser
+            ? 0xd94848
+            : 0x45454a,
       1
     );
     lg.strokeRoundedRect(-60, -36, 120, 72, 12);
-    this.laserStateText.setText(this.laserMode ? 'ARMED!' : 'PICK PART');
-    this.laserStateText.setColor(this.laserMode ? '#ffffff' : '#ff9191');
+    this.laserStateText.setText(
+      this.laserMode ? 'ARMED!' : laserAdAvailable ? 'FREE CHARGE' : 'PICK PART'
+    );
+    this.laserStateText.setColor(
+      this.laserMode ? '#ffffff' : laserAdAvailable ? '#9cfce2' : '#ff9191'
+    );
     this.laserBadgeText.setText(
-      laserCharges > 0 ? `x${laserCharges}` : `${TOOL_COSTS.laserScrap} SCRAP`
+      laserCharges > 0
+        ? `x${laserCharges}`
+        : laserAdAvailable
+          ? '+1 LASER (AD)'
+          : `${TOOL_COSTS.laserScrap} SCRAP`
     );
     this.laserBadgeText.setColor(
-      laserCharges > 0 ? '#ffb3b3' : canAffordLaser ? '#ffe79c' : '#7a7a80'
+      laserCharges > 0
+        ? '#ffb3b3'
+        : laserAdAvailable
+          ? '#8efce0'
+          : laserWithScrap
+            ? '#ffe79c'
+            : '#7a7a80'
     );
   }
 
@@ -2654,7 +2824,8 @@ export class GameScene extends Phaser.Scene {
           return;
         }
 
-        // 2. Active Magnet on settled part inside bin (+ quick double-tap flips polarity!)
+        // 2. Potential Magnet hold on settled part inside bin (only engages after 175ms steady hold;
+        //    quick taps or horizontal drags always drop the overhead claw piece reliably!)
         if (
           pointer.y >= BIN_GEOMETRY.top &&
           pointer.y <= BIN_GEOMETRY.bottom &&
@@ -2667,21 +2838,14 @@ export class GameScene extends Phaser.Scene {
             PHYSICS_CONFIG.magnetTouchSlopPx
           );
           if (part) {
-            const now = this.simTimeMs;
-            if (
-              this.lastBinTapPartId === part.id &&
-              now - this.lastBinTapTimeMs <= PHYSICS_CONFIG.magnetDoubleTapMs
-            ) {
-              this.toggleMagnetPolarity();
-            }
-            this.lastBinTapPartId = part.id;
-            this.lastBinTapTimeMs = now;
-            this.startMagnetHold(part);
-            return;
+            this.pendingMagnetPart = part;
+            this.pendingMagnetDownX = pointer.x;
+            this.pendingMagnetDownY = pointer.y;
+            this.pendingMagnetStartMs = this.simTimeMs;
           }
         }
 
-        // 3. Otherwise aim overhead claw horizontally and drop on release
+        // 3. Aim overhead claw horizontally and drop on release (unless promoted to Magnet Hold)
         this.isAimingClaw = true;
         this.clawTargetX = this.clampClawX(pointer.x, this.currentDropTier);
       }
@@ -2691,6 +2855,20 @@ export class GameScene extends Phaser.Scene {
       this.lastPointerX = pointer.x;
       this.lastPointerY = pointer.y;
       if (this.gameState !== 'playing') return;
+
+      if (
+        this.pendingMagnetPart &&
+        pointer.id === this.activePointerId &&
+        Phaser.Math.Distance.Between(
+          pointer.x,
+          pointer.y,
+          this.pendingMagnetDownX,
+          this.pendingMagnetDownY
+        ) >= 18
+      ) {
+        // Player dragged to aim rather than holding steady on a part -> keep claw aiming smoothly
+        this.pendingMagnetPart = null;
+      }
 
       if (this.isAimingClaw && pointer.id === this.activePointerId) {
         this.clawTargetX = this.clampClawX(pointer.x, this.currentDropTier);
@@ -2704,8 +2882,10 @@ export class GameScene extends Phaser.Scene {
     const releasePointer = (pointer: Phaser.Input.Pointer): void => {
       if (this.activePointerId !== null && pointer.id !== this.activePointerId) return;
       this.activePointerId = null;
+      this.pendingMagnetPart = null;
 
       if (this.magnetPart) {
+        this.isAimingClaw = false;
         this.releaseMagnetHold();
         return;
       }
@@ -2911,6 +3091,25 @@ export class GameScene extends Phaser.Scene {
   // Drop Queue & Part Spawning (Circle Colliders + Mutator Traits)
   // ---------------------------------------------------------------------------
 
+  private seedOpeningParts(): void {
+    // Seed 2 rested parts so a player's very first tap creates an instant merge spark!
+    const bolt = this.spawnScrapPart(
+      0,
+      GAME_WIDTH / 2,
+      BIN_GEOMETRY.bottom - getPartDef(0).radius - 1,
+      false
+    );
+    bolt.hasCollided = true;
+
+    const nut = this.spawnScrapPart(
+      1,
+      GAME_WIDTH / 2 - 78,
+      BIN_GEOMETRY.bottom - getPartDef(1).radius - 1,
+      false
+    );
+    nut.hasCollided = true;
+  }
+
   private resetDropQueue(): void {
     this.dropCount = 0;
     this.currentDropTier = rollDropTier(this.dropCount++, this.rng());
@@ -3024,8 +3223,14 @@ export class GameScene extends Phaser.Scene {
     }
     this.updateHUD();
 
+    if (!this.sentFirstDropEvent) {
+      this.sentFirstDropEvent = true;
+      platform.trackEvent('first_drop');
+    }
+
     if (this.tutorialStep === 0) {
       this.tutorialStep = 1;
+      platform.trackEvent('tutorial_step', { step: 1 });
     }
     this.updateHintState();
 
@@ -3196,6 +3401,10 @@ export class GameScene extends Phaser.Scene {
         this.unlockAchievement('magnet_merge');
       }
       this.unlockAchievement('first_merge');
+      if (!this.sentFirstMergeEvent) {
+        this.sentFirstMergeEvent = true;
+        platform.trackEvent('first_merge', { tier: tier + 1 });
+      }
       if (this.combo >= 3) {
         this.unlockAchievement('combo_3');
       }
@@ -3204,6 +3413,7 @@ export class GameScene extends Phaser.Scene {
       }
       if (this.tutorialStep === 1) {
         this.tutorialStep = 2;
+        platform.trackEvent('tutorial_step', { step: 2 });
         this.updateHintState();
       }
 
@@ -3646,8 +3856,14 @@ export class GameScene extends Phaser.Scene {
     this.wasOverchargedLastStep =
       this.magnetBattery / this.magnetMaxBattery >= PHYSICS_CONFIG.magnetOverchargeRatio;
 
+    if (!this.sentFirstMagnetEvent) {
+      this.sentFirstMagnetEvent = true;
+      platform.trackEvent('magnet_used', { tier: part.tier });
+    }
+
     if (this.tutorialStep === 2) {
       this.tutorialStep = 3;
+      platform.trackEvent('tutorial_step', { step: 3 });
     }
 
     if (part.isRusty) {
@@ -3971,9 +4187,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   private completeTutorial(): void {
+    const wasIncomplete = this.tutorialStep < 4 && !this.saveData.tutorialDone;
     this.tutorialStep = 4;
     this.saveData.tutorialDone = true;
     platform.save(this.saveData);
+    if (wasIncomplete) {
+      platform.trackEvent('tutorial_completed');
+    }
     if (this.hintBanner.visible) {
       this.tweens.add({
         targets: this.hintBanner,
@@ -3991,10 +4211,10 @@ export class GameScene extends Phaser.Scene {
     }
     this.hintBanner.setVisible(true).setAlpha(1);
     const msgs = [
-      '1/4  Click or drag to drop a Bolt',
-      '2/4  Match two parts to merge them!',
-      '3/4  Hold a part to PULL its match!',
-      '4/4  Try PUSH (Q / pill) to clear space!',
+      '1/4  Tap anywhere to drop & merge!',
+      '2/4  Match same parts to forge gears!',
+      '3/4  Press & hold a part to PULL matches!',
+      '4/4  Tap PULL/PUSH (or Q) to clear stacks!',
     ];
     this.hintText.setText(msgs[this.tutorialStep] ?? msgs[0]);
   }
@@ -4011,6 +4231,22 @@ export class GameScene extends Phaser.Scene {
       this.saveData.tools.shake -= 1;
     } else if (this.saveData.scrap >= TOOL_COSTS.shakeScrap) {
       this.saveData.scrap -= TOOL_COSTS.shakeScrap;
+    } else if (platform.adsEnabled) {
+      void (async () => {
+        const ok = await platform.rewarded('free_shake');
+        if (!this.scene.isActive() || !ok) return;
+        this.saveData.tools.shake += 2;
+        platform.save(this.saveData);
+        platform.trackEvent('supply_ad_used', { placement: 'free_shake' });
+        this.showFloatingTip(
+          GAME_WIDTH / 2,
+          BIN_GEOMETRY.bottom - 56,
+          '+2 FREE SHAKES!',
+          '#ffe082'
+        );
+        this.triggerShakeTool();
+      })();
+      return;
     } else {
       return;
     }
@@ -4020,6 +4256,7 @@ export class GameScene extends Phaser.Scene {
     if (this.magnetPart) this.releaseMagnetHold();
 
     platform.save(this.saveData);
+    platform.trackEvent('shake_used');
     this.updateHUD();
     this.updateToolButtons();
 
@@ -4059,7 +4296,28 @@ export class GameScene extends Phaser.Scene {
 
     const canAfford =
       this.saveData.tools.laser > 0 || this.saveData.scrap >= TOOL_COSTS.laserScrap;
-    if (!canAfford) return;
+    if (!canAfford) {
+      if (platform.adsEnabled) {
+        void (async () => {
+          const ok = await platform.rewarded('free_laser');
+          if (!this.scene.isActive() || !ok) return;
+          this.saveData.tools.laser += 1;
+          platform.save(this.saveData);
+          platform.trackEvent('supply_ad_used', { placement: 'free_laser' });
+          this.showFloatingTip(
+            GAME_WIDTH / 2,
+            BIN_GEOMETRY.bottom - 56,
+            'LASER CHARGED — PICK PART!',
+            '#ff9e9e'
+          );
+          if (this.magnetPart) this.releaseMagnetHold();
+          this.laserMode = true;
+          this.updateHUD();
+          this.updateToolButtons();
+        })();
+      }
+      return;
+    }
 
     if (this.magnetPart) this.releaseMagnetHold();
     this.laserMode = true;
@@ -4197,6 +4455,11 @@ export class GameScene extends Phaser.Scene {
       this.magnetLowBeeped = false;
 
       platform.save(this.saveData);
+      platform.reportPlatformEvent('level_completed');
+      platform.trackEvent('titan_awoken', {
+        wave: this.titanIndex + 1,
+        score: this.score,
+      });
       this.updateHUD();
       this.updateToolButtons();
       this.drawMagnetGauge();
@@ -4344,6 +4607,21 @@ export class GameScene extends Phaser.Scene {
       if (this.wakePendingTimerMs <= 0) {
         this.startTitanWakeUp();
         return;
+      }
+    }
+
+    // Promote steady bin hold (>= 175ms) into active Magnet Hold without stealing quick taps
+    if (
+      this.pendingMagnetPart &&
+      !this.magnetPart &&
+      this.gameState === 'playing' &&
+      this.simTimeMs - this.pendingMagnetStartMs >= 175
+    ) {
+      const targetPart = this.pendingMagnetPart;
+      this.pendingMagnetPart = null;
+      if (!targetPart.isMerging && this.partsByBodyId.has(targetPart.body.id)) {
+        this.isAimingClaw = false;
+        this.startMagnetHold(targetPart);
       }
     }
 
@@ -4721,6 +4999,68 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // 2. Pending steady hold lock-on ring (0..175ms before Magnet activates)
+    if (this.pendingMagnetPart && !this.pendingMagnetPart.isMerging && !this.magnetPart) {
+      const ratio = Phaser.Math.Clamp((this.simTimeMs - this.pendingMagnetStartMs) / 175, 0, 1);
+      if (ratio >= 0.25) {
+        const px = this.pendingMagnetPart.body.position.x + this.binContainer.x;
+        const py = this.pendingMagnetPart.body.position.y + this.binContainer.y;
+        const col = this.magnetPolarity === 'repel' ? 0xff703d : 0x3bf2ff;
+        g.lineStyle(3.5, col, 0.88);
+        g.beginPath();
+        g.arc(
+          px,
+          py,
+          this.pendingMagnetPart.radius + 7,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * ratio,
+          false
+        );
+        g.strokePath();
+      }
+    } else if (
+      this.tutorialStep === 2 &&
+      !this.saveData.tutorialDone &&
+      !this.magnetPart &&
+      this.gameState === 'playing'
+    ) {
+      // Visual Magnet discovery hint: gently pulse one matching settled pair within pull radius
+      const settled = Array.from(this.partsByBodyId.values()).filter(
+        (p) => !p.isMerging && this.isPartSettled(p)
+      );
+      let pairA: ScrapPart | null = null;
+      let pairB: ScrapPart | null = null;
+      for (let i = 0; i < settled.length && !pairA; i++) {
+        for (let j = i + 1; j < settled.length; j++) {
+          if (settled[i].tier !== settled[j].tier) continue;
+          const dist = Phaser.Math.Distance.Between(
+            settled[i].body.position.x,
+            settled[i].body.position.y,
+            settled[j].body.position.x,
+            settled[j].body.position.y
+          );
+          if (dist <= PHYSICS_CONFIG.magnetRadius && dist > settled[i].radius * 2 + 8) {
+            pairA = settled[i];
+            pairB = settled[j];
+            break;
+          }
+        }
+      }
+      if (pairA && pairB) {
+        const pAlpha = 0.22 + 0.16 * Math.sin(this.simTimeMs * 0.008);
+        g.lineStyle(2, 0x3bf2ff, pAlpha);
+        this.drawJaggedBolt(
+          g,
+          pairA.body.position.x,
+          pairA.body.position.y,
+          pairB.body.position.x,
+          pairB.body.position.y,
+          4,
+          4
+        );
+      }
+    }
+
     // 2. Active Magnet field (clipped cleanly inside bin interior), arcs & polarity color
     if (this.magnetPart && !this.magnetPart.isMerging) {
       const held = this.magnetPart;
@@ -4914,6 +5254,12 @@ export class GameScene extends Phaser.Scene {
     platform.save(this.saveData);
     platform.postScore(this.score);
     platform.celebrate();
+    platform.reportPlatformEvent('level_completed');
+    platform.trackEvent('campaign_won', {
+      score: this.score,
+      duration_sec: Math.round(this.runElapsedMs / 1000),
+      max_combo: this.runMaxCombo,
+    });
     platform.gameplayStop();
     this.audio.setAmbientState(false, false, 0);
     this.updateHUD();
@@ -5193,6 +5539,8 @@ export class GameScene extends Phaser.Scene {
       this.saveData.unlockedThemes.push(def.unlockThemeId);
     }
     platform.save(this.saveData);
+    platform.reportPlatformEvent('player_got_achievement');
+    platform.trackEvent('achievement_unlocked', { id });
     this.updateHUD();
     this.updateToolButtons();
 
@@ -5284,7 +5632,16 @@ export class GameScene extends Phaser.Scene {
     this.audio.setAmbientState(false, false, 0);
     platform.save(this.saveData);
     platform.postScore(this.score);
-    platform.celebrate();
+    if (this.beatHighScoreThisRun) {
+      platform.celebrate();
+    }
+    platform.reportPlatformEvent('level_failed');
+    platform.trackEvent('run_ended', {
+      reason: this.lastLoseReason,
+      score: this.score,
+      titans: this.runTitansWoken,
+      duration_sec: Math.round(this.runElapsedMs / 1000),
+    });
     platform.gameplayStop();
     this.openGameOverModal();
   }
@@ -5710,6 +6067,7 @@ export class GameScene extends Phaser.Scene {
     this.drawDynamicFX();
     this.audio.setMagnetHum(false, 0, 1);
     platform.gameplayStop();
+    platform.reportPlatformEvent('level_paused');
 
     const modal = this.add.container(0, 0).setDepth(60);
     const dim = this.add
@@ -5790,7 +6148,10 @@ export class GameScene extends Phaser.Scene {
     this.activePointerId = null;
     this.uiBlockTimerMs = 200;
     this.gameState = 'playing';
-    if (this.hasStartedGameplay) platform.gameplayStart();
+    if (this.hasStartedGameplay) {
+      platform.gameplayStart();
+      platform.reportPlatformEvent('level_resumed');
+    }
   }
 
   private openGameOverModal(): void {
@@ -5888,6 +6249,21 @@ export class GameScene extends Phaser.Scene {
           color: '#dce8f0',
         })
         .setOrigin(0, 0.5)
+    );
+    card.add(
+      this.add
+        .text(
+          -8,
+          walletY,
+          `DAY ${Math.max(1, this.saveData.dailyStreak)} • +50 TOMORROW`,
+          {
+            fontFamily: FONT_MONO,
+            fontSize: '8.5px',
+            fontStyle: 'bold',
+            color: '#7ef3ff',
+          }
+        )
+        .setOrigin(0.5)
     );
     card.add(
       this.add
@@ -6070,9 +6446,10 @@ export class GameScene extends Phaser.Scene {
     this.lastLoseReason = 'CRUSHER OVERFLOW';
     this.combo = 0;
     this.lastMergeTimeMs = -99999;
-    this.lastBinTapTimeMs = -99999;
-    this.lastBinTapPartId = null;
     this.usedRescueThisRun = false;
+    this.sentFirstDropEvent = false;
+    this.sentFirstMergeEvent = false;
+    this.sentFirstMagnetEvent = false;
     this.laserMode = false;
     this.uiBlockTimerMs = 240;
     this.wakePendingTimerMs = 0;
@@ -6098,6 +6475,7 @@ export class GameScene extends Phaser.Scene {
     // Switch gameState to 'playing' BEFORE resetDropQueue() so the claw part renders immediately!
     this.gameState = 'playing';
     this.loadTitan(0, false);
+    this.seedOpeningParts();
     this.resetDropQueue();
     this.drawHoldPod();
     this.drawOverdriveBar();

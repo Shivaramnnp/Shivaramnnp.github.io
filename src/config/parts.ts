@@ -447,14 +447,14 @@ const TITAN_PRESETS: readonly TitanDef[] = [
     trimColor: 0x8f6b47,
     rustColor: 0x9c4623,
     eyeColor: 0x33e6ff,
-    bonusScrap: 55,
+    bonusScrap: 60,
     bonusScore: 900,
     mutator: 'none',
     blueprint: [
-      { tier: 3 }, // Spring
-      { tier: 4 }, // Battery
-      { tier: 5 }, // Piston
-      { tier: 6, lock: { kind: 'combo', minCombo: 2, badge: '2× COMBO' } }, // Core locked until 2x combo!
+      { tier: 2 }, // Spur Gear (instant 2-merge payoff teaches blueprint collection fast)
+      { tier: 3 }, // Coil Spring
+      { tier: 4 }, // Power Cell
+      { tier: 5, lock: { kind: 'combo', minCombo: 2, badge: '2× COMBO' } }, // Piston unlocked by 2x combo!
     ],
   },
   {
@@ -465,15 +465,15 @@ const TITAN_PRESETS: readonly TitanDef[] = [
     trimColor: 0xb87333,
     rustColor: 0x9e421c,
     eyeColor: 0x33ffd4,
-    bonusScrap: 85,
+    bonusScrap: 90,
     bonusScore: 1450,
     mutator: 'rusty',
     blueprint: [
+      { tier: 3 },
       { tier: 4 },
       { tier: 5 },
       { tier: 5 },
       { tier: 6, lock: { kind: 'combo', minCombo: 3, badge: '3× COMBO' } },
-      { tier: 6, minComboForge: 2 },
     ],
   },
   {
@@ -484,7 +484,7 @@ const TITAN_PRESETS: readonly TitanDef[] = [
     trimColor: 0xd9a13b,
     rustColor: 0x7d4628,
     eyeColor: 0x70f8ff,
-    bonusScrap: 115,
+    bonusScrap: 125,
     bonusScore: 2000,
     mutator: 'volatile',
     blueprint: [
@@ -689,12 +689,12 @@ export function getCrusherPressureMultiplier(dampenerLevel: number): number {
 
 /**
  * Weighted spawn generator for the overhead claw.
- * Teaches one fast first merge (`0, 0`), then introduces a Gear (`2`) and mixed tiers
- * to break effortless single-column vertical auto-merge ladders.
+ * Opens with Bolt -> Nut -> Gear alongside starter bin pieces so players trigger instant
+ * early merges and discover Blueprint targets + Active Magnet within seconds.
  */
 export function rollDropTier(dropCount: number, rand: number = Math.random()): number {
   if (dropCount === 0) return 0;
-  if (dropCount === 1) return 0;
+  if (dropCount === 1) return 1;
   if (dropCount === 2) return 2;
   if (dropCount < 8) {
     return rand < 0.42 ? 0 : rand < 0.76 ? 1 : 2;

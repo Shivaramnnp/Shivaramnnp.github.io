@@ -55,6 +55,8 @@ export interface SaveData {
   showTierNumbers: boolean;
   runHistory: RunRecord[];
   dailyBest: DailyBest | null;
+  lastDailyBonusDate: string | null;
+  dailyStreak: number;
 }
 
 interface PokiSDKGlobal {
@@ -122,6 +124,9 @@ interface PlaygamaBridgeGlobal {
   storage?: {
     get?: (keys: string[]) => Promise<(string | null)[]>;
     set?: (key: string, value: string) => Promise<void>;
+  };
+  analytics?: {
+    send?: (eventName: string, data?: Record<string, string | number | boolean>) => void;
   };
 }
 
@@ -257,6 +262,8 @@ export interface PlatformAdapter {
   rewarded(placement: string): Promise<boolean>;
   postScore(score: number): void;
   cacheAd(adType?: 'interstitial' | 'rewarded'): void;
+  reportPlatformEvent(eventName: string): void;
+  trackEvent(eventName: string, data?: Record<string, string | number | boolean>): void;
   save(data: SaveData): void;
   load(): SaveData;
 }
@@ -289,6 +296,8 @@ export function createDefaultSaveData(): SaveData {
     showTierNumbers: false,
     runHistory: [],
     dailyBest: null,
+    lastDailyBonusDate: null,
+    dailyStreak: 0,
   };
 }
 
@@ -382,6 +391,11 @@ function sanitizeSaveData(raw: unknown): SaveData {
         : defaults.showTierNumbers,
     runHistory,
     dailyBest,
+    lastDailyBonusDate:
+      typeof obj.lastDailyBonusDate === 'string' && /^\d{8}$/.test(obj.lastDailyBonusDate)
+        ? obj.lastDailyBonusDate
+        : null,
+    dailyStreak: clampNonNegativeInt(obj.dailyStreak, defaults.dailyStreak, 3650),
   };
 }
 
@@ -1329,6 +1343,26 @@ class MultiPortalAdapter implements PlatformAdapter {
       jio?.cacheAd?.(adType);
     } catch {
       // Ignore cache failure.
+    }
+  }
+
+  reportPlatformEvent(eventName: string): void {
+    try {
+      if (this.playgamaReady) {
+        void this.win?.bridge?.platform?.sendMessage?.(eventName);
+      }
+    } catch {
+      // Ignore platform messaging error.
+    }
+  }
+
+  trackEvent(eventName: string, data?: Record<string, string | number | boolean>): void {
+    try {
+      if (this.playgamaReady) {
+        this.win?.bridge?.analytics?.send?.(eventName, data);
+      }
+    } catch {
+      // Ignore analytics error.
     }
   }
 
